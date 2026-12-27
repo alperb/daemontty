@@ -1,0 +1,47 @@
+// Package runtime keeps the container interface narrow so the deploy state
+// machine can be tested against a fake.
+package runtime
+
+import (
+	"context"
+	"io"
+)
+
+const (
+	LabelManaged = "dty.managed"
+	LabelApp     = "dty.app"
+	LabelDeploy  = "dty.deploy"
+)
+
+type RegistryAuth struct {
+	Username string
+	Password string
+}
+
+type RunSpec struct {
+	Name   string
+	Image  string
+	Env    []string // KEY=VALUE
+	Port   int      // published on 127.0.0.1 with an ephemeral host port
+	Labels map[string]string
+}
+
+type Container struct {
+	ID       string
+	Name     string
+	Image    string
+	Running  bool
+	Restarts int
+	HostPort int // 0 when the container is stopped
+	Labels   map[string]string
+}
+
+type Runtime interface {
+	Pull(ctx context.Context, image string, auth *RegistryAuth, log io.Writer) error
+	Run(ctx context.Context, spec RunSpec) (string, error)
+	// Returns ErrNotFound if the container does not exist.
+	Inspect(ctx context.Context, id string) (Container, error)
+	// Removing a missing container is not an error.
+	Remove(ctx context.Context, id string) error
+	Restart(ctx context.Context, id string) error
+}

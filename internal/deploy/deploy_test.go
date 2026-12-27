@@ -1,0 +1,433 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/alperb/daemontty/internal/caddy"
+	"github.com/alperb/daemontty/internal/runtime"
+	"github.com/alperb/daemontty/internal/secrets"
+	"github.com/alperb/daemontty/internal/store"
+)
+
+type fakeRT struct {
+	mu          sync.Mutex
+	containers  map[string]*runtime.Container
+	specs       map[string]runtime.RunSpec
+	nextPort    int
+	pullErr     error
+	exitOnRun   bool
+	restartLoop bool
+	inFlight    int
+	maxFlight   int
+	pullDelay   time.Duration
+	removed     []string
+	authSeen    *runtime.RegistryAuth
+}
+
+func newFakeRT() *fakeRT {
+	return &fakeRT{containers: map[string]*runtime.Container{}, specs: map[string]runtime.RunSpec{}, nextPort: 40000}
+}
+
+func (f *fakeRT) Pull(ctx context.Context, image string, auth *runtime.RegistryAuth, log io.Writer) error {
+	f.mu.Lock()
+	f.inFlight++
+	f.maxFlight = max(f.maxFlight, f.inFlight)
+	f.authSeen = auth
+	err, delay := f.pullErr, f.pullDelay
+	f.mu.Unlock()
+	time.Sleep(delay)
+	f.mu.Lock()
+	f.inFlight--
+	f.mu.Unlock()
+	return err
+}
+
+func (f *fakeRT) Run(ctx context.Context, spec runtime.RunSpec) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := fmt.Sprintf("c%d", len(f.specs)+1)
+	f.nextPort++
+	f.containers[id] = &runtime.Container{ID: id, Name: spec.Name, Image: spec.Image, Running: !f.exitOnRun, Restarts: restarts(f.restartLoop), HostPort: f.nextPort, Labels: spec.Labels}
+	f.specs[id] = spec
+	return id, nil
+}
+
+func (f *fakeRT) Inspect(ctx context.Context, id string) (runtime.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[id]
+	if !ok {
+		return runtime.Container{}, runtime.ErrNotFound
+	}
+	out := *c
+	if !out.Running {
+		out.HostPort = 0
+	}
+	return out, nil
+}
+
+func (f *fakeRT) Remove(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.containers, id)
+	f.removed = append(f.removed, id)
+	return nil
+}
+
+func (f *fakeRT) Restart(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[id]
+	if !ok {
+		return runtime.ErrNotFound
+	}
+	f.nextPort++
+	c.HostPort, c.Running = f.nextPort, true
+	return nil
+}
+
+func (f *fakeRT) running() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ids []string
+	for id, c := range f.containers {
+		if c.Running {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+type fakeProxy struct {
+	mu      sync.Mutex
+	cfg     []byte
+	loads   int
+	loadErr error
+}
+
+func (p *fakeProxy) Load(ctx context.Context, cfg []byte, force bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.loadErr != nil {
+		return p.loadErr
+	}
+	p.cfg, p.loads = cfg, p.loads+1
+	return nil
+}
+
+func (p *fakeProxy) Running(ctx context.Context) ([]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cfg, nil
+}
+
+func (p *fakeProxy) routesTo(host string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var cfg struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]struct {
+					Routes []struct {
+						Match  []struct{ Host []string }
+						Handle []struct{ Upstreams []struct{ Dial string } }
+					}
+				}
+			}
+		}
+	}
+	if json.Unmarshal(p.cfg, &cfg) != nil {
+		return ""
+	}
+	for _, r := range cfg.Apps.HTTP.Servers["dty"].Routes {
+		if len(r.Match) > 0 && len(r.Match[0].Host) > 0 && r.Match[0].Host[0] == host {
+			return r.Handle[0].Upstreams[0].Dial
+		}
+	}
+	return ""
+}
+
+type env struct {
+	d     *Deployer
+	st    *store.Store
+	rt    *fakeRT
+	proxy *fakeProxy
+	app   store.App
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	box, _ := secrets.NewBox(bytes.Repeat([]byte{3}, 32))
+	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	app, err := st.CreateApp(context.Background(), store.App{Name: "web", Domain: "web.example.com", Port: 8080})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, proxy := newFakeRT(), &fakeProxy{}
+	d := &Deployer{
+		Store: st, RT: rt, Proxy: proxy, Caddy: caddy.Options{Listen: ":443"},
+		Timeout: 10 * time.Second, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		AdminDomain: "deploy.example.com", AdminUpstream: "127.0.0.1:8080",
+		StartupGrace: 20 * time.Millisecond, PollInterval: 5 * time.Millisecond,
+	}
+	return &env{d: d, st: st, rt: rt, proxy: proxy, app: app}
+}
+
+func (e *env) deploy(t *testing.T, image string, override map[string]string) store.Deploy {
+	t.Helper()
+	_, done, err := e.d.Start(context.Background(), e.app, Request{Image: image, Env: override, Trigger: "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return <-done
+}
+
+func (e *env) current(t *testing.T) *int64 {
+	t.Helper()
+	a, err := e.st.AppByID(context.Background(), e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.CurrentDeployID
+}
+
+func TestDeploySuccessThenReplace(t *testing.T) {
+	e := setup(t)
+	d1 := e.deploy(t, "img:1", nil)
+	if d1.Status != store.StatusSucceeded || d1.ContainerID != "c1" {
+		t.Fatalf("d1 = %+v", d1)
+	}
+	if cur := e.current(t); cur == nil || *cur != d1.ID {
+		t.Fatal("d1 not current")
+	}
+	if got := e.proxy.routesTo("web.example.com"); got != "127.0.0.1:40001" {
+		t.Fatalf("route = %q", got)
+	}
+	if got := e.proxy.routesTo("deploy.example.com"); got != "127.0.0.1:8080" {
+		t.Fatalf("admin route = %q", got)
+	}
+
+	d2 := e.deploy(t, "img:2", nil)
+	if d2.Status != store.StatusSucceeded {
+		t.Fatalf("d2 = %+v", d2)
+	}
+	if cur := e.current(t); *cur != d2.ID {
+		t.Fatal("d2 not current")
+	}
+	if got := e.proxy.routesTo("web.example.com"); got != "127.0.0.1:40002" {
+		t.Fatalf("route after d2 = %q", got)
+	}
+	if r := e.rt.running(); len(r) != 1 || r[0] != "c2" {
+		t.Fatalf("running = %v (old container should be gone)", r)
+	}
+	if !strings.Contains(d2.Log, "image kept for rollback") {
+		t.Fatalf("log: %s", d2.Log)
+	}
+	if name := e.rt.specs["c2"].Name; name != "dty-web-2" {
+		t.Fatalf("container name %q", name)
+	}
+}
+
+func TestPullFailureKeepsOldVersion(t *testing.T) {
+	e := setup(t)
+	d1 := e.deploy(t, "img:1", nil)
+	e.rt.pullErr = errors.New("manifest unknown")
+	d2 := e.deploy(t, "img:missing", nil)
+	if d2.Status != store.StatusFailed || !strings.Contains(d2.Error, "manifest unknown") {
+		t.Fatalf("d2 = %+v", d2)
+	}
+	if *e.current(t) != d1.ID || e.proxy.routesTo("web.example.com") != "127.0.0.1:40001" {
+		t.Fatal("old version no longer serving")
+	}
+	if len(e.rt.specs) != 1 {
+		t.Fatal("a container was created despite pull failure")
+	}
+}
+
+func TestCrashOnBootIsNotSwitchedTo(t *testing.T) {
+	e := setup(t)
+	d1 := e.deploy(t, "img:1", nil)
+	loads := e.proxy.loads
+	e.rt.exitOnRun = true
+	d2 := e.deploy(t, "img:broken", nil)
+	if d2.Status != store.StatusFailed || !strings.Contains(d2.Error, "exited during startup") {
+		t.Fatalf("d2 = %+v", d2)
+	}
+	if *e.current(t) != d1.ID {
+		t.Fatal("current switched to crashed deploy")
+	}
+	if e.proxy.loads != loads {
+		t.Fatal("proxy reloaded for a failed deploy")
+	}
+	if r := e.rt.running(); len(r) != 1 || r[0] != "c1" {
+		t.Fatalf("running = %v", r)
+	}
+	if _, ok := e.rt.containers["c2"]; ok {
+		t.Fatal("crashed container not cleaned up")
+	}
+}
+
+func restarts(loop bool) int {
+	if loop {
+		return 1
+	}
+	return 0
+}
+
+func TestRestartLoopIsACrash(t *testing.T) {
+	e := setup(t)
+	d1 := e.deploy(t, "img:1", nil)
+	e.rt.restartLoop = true
+	d2 := e.deploy(t, "img:flapping", nil)
+	if d2.Status != store.StatusFailed || !strings.Contains(d2.Error, "exited during startup") {
+		t.Fatalf("d2 = %+v", d2)
+	}
+	if *e.current(t) != d1.ID {
+		t.Fatal("switched to a restart-looping container")
+	}
+}
+
+func TestProxyFailureKeepsOldVersion(t *testing.T) {
+	e := setup(t)
+	d1 := e.deploy(t, "img:1", nil)
+	e.proxy.loadErr = errors.New("caddy down")
+	d2 := e.deploy(t, "img:2", nil)
+	if d2.Status != store.StatusFailed || !strings.Contains(d2.Error, "caddy down") {
+		t.Fatalf("d2 = %+v", d2)
+	}
+	if *e.current(t) != d1.ID {
+		t.Fatal("current switched although proxy update failed")
+	}
+	if r := e.rt.running(); len(r) != 1 || r[0] != "c1" {
+		t.Fatalf("running = %v", r)
+	}
+}
+
+func TestEnvMergeAndRegistryAuth(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.st.ReplaceEnv(ctx, e.app.ID, map[string]string{"A": "stored", "B": "stored"})
+	e.st.SetRegistryAuth(ctx, e.app.ID, "gitlab+deploy-token-1", "pw")
+	d := e.deploy(t, "img:1", map[string]string{"B": "override", "C": "new"})
+	if d.Status != store.StatusSucceeded {
+		t.Fatalf("%+v", d)
+	}
+	got := strings.Join(e.rt.specs["c1"].Env, ",")
+	if got != "A=stored,B=override,C=new" {
+		t.Fatalf("env = %s", got)
+	}
+	if e.rt.authSeen == nil || e.rt.authSeen.Username != "gitlab+deploy-token-1" || e.rt.authSeen.Password != "pw" {
+		t.Fatalf("auth = %+v", e.rt.authSeen)
+	}
+	if strings.Contains(d.Log, "override") || strings.Contains(d.Log, "stored") {
+		t.Fatal("env values leaked into deploy log")
+	}
+	stored, _ := e.st.Env(ctx, e.app.ID)
+	if stored["B"] != "stored" || stored["C"] != "" {
+		t.Fatalf("stored env changed: %v", stored)
+	}
+}
+
+func TestConcurrentDeploysAreSerialised(t *testing.T) {
+	e := setup(t)
+	e.rt.pullDelay = 20 * time.Millisecond
+	var wg sync.WaitGroup
+	results := make([]store.Deploy, 4)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, done, err := e.d.Start(context.Background(), e.app, Request{Image: fmt.Sprintf("img:%d", i), Trigger: "api"})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			results[i] = <-done
+		}()
+	}
+	wg.Wait()
+	for _, r := range results {
+		if r.Status != store.StatusSucceeded {
+			t.Fatalf("deploy failed: %+v", r)
+		}
+	}
+	if e.rt.maxFlight != 1 {
+		t.Fatalf("%d deploys of one app ran concurrently", e.rt.maxFlight)
+	}
+	if len(e.rt.running()) != 1 {
+		t.Fatalf("running = %v", e.rt.running())
+	}
+}
+
+func TestRestartAndReconcile(t *testing.T) {
+	e := setup(t)
+	e.deploy(t, "img:1", nil)
+	ctx := context.Background()
+	if err := e.d.Restart(ctx, e.app); err != nil {
+		t.Fatal(err)
+	}
+	// Fake restart moves the container to a new ephemeral port.
+	if got := e.proxy.routesTo("web.example.com"); got != "127.0.0.1:40002" {
+		t.Fatalf("route after restart = %q", got)
+	}
+	// Simulate Caddy restarting with an empty config: reconcile must restore it.
+	e.proxy.cfg = []byte(`{}`)
+	if err := e.d.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.proxy.routesTo("web.example.com"); got != "127.0.0.1:40002" {
+		t.Fatalf("route after reconcile = %q", got)
+	}
+	loads := e.proxy.loads
+	e.d.Reconcile(ctx)
+	if e.proxy.loads != loads {
+		t.Fatal("reconcile reloaded an up-to-date config")
+	}
+}
+
+func TestPortChangeKeepsRouteUntilNextDeploy(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.deploy(t, "img:1", nil)
+	app, _ := e.st.AppByID(ctx, e.app.ID)
+	app.Port = 9999
+	if _, err := e.st.UpdateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	e.proxy.cfg = []byte(`{}`)
+	if err := e.d.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.proxy.routesTo("web.example.com"); got != "127.0.0.1:40001" {
+		t.Fatalf("route after port change = %q", got)
+	}
+}
+
+func TestDeleteAppRemovesContainerAndRoute(t *testing.T) {
+	e := setup(t)
+	e.deploy(t, "img:1", nil)
+	if err := e.d.DeleteApp(context.Background(), e.app); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.rt.running()) != 0 {
+		t.Fatal("container still running")
+	}
+	if e.proxy.routesTo("web.example.com") != "" {
+		t.Fatal("route still present")
+	}
+}
