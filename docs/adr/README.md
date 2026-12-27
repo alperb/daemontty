@@ -33,3 +33,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0015](./0015-migrations.md) | SQL migrations + migrate package | Accepted |
 | [0016](./0016-config-naming.md) | Kind-first config names | Accepted |
 | [0017](./0017-named-constants.md) | Named constants, SCREAMING_SNAKE | Accepted |
+| [0018](./0018-ci-required-tests.md) | CI tests gate merges to main | Accepted |
