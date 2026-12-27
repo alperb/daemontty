@@ -34,3 +34,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0016](./0016-config-naming.md) | Kind-first config names | Accepted |
 | [0017](./0017-named-constants.md) | Named constants, SCREAMING_SNAKE | Accepted |
 | [0018](./0018-ci-required-tests.md) | CI tests gate merges to main | Accepted |
+| [0019](./0019-fiber-http-server.md) | Fiber v3 HTTP server | Accepted |
+| [0020](./0020-two-binaries.md) | Two binaries: dtyd + dty | Accepted |
+| [0021](./0021-deploy-api-contract.md) | Deploy API contract | Proposed |
+| [0022](./0022-admin-auth.md) | Admin auth and token scoping | Accepted |
