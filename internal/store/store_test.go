@@ -13,7 +13,7 @@ import (
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	box, err := secrets.NewBox(bytes.Repeat([]byte{1}, 32))
+	box, err := secrets.NewBox(bytes.Repeat([]byte{1}, secrets.LENGTH_KEY_BYTES))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestTokens(t *testing.T) {
 	s, ctx := newStore(t), context.Background()
 	a := mkApp(t, s, "a")
 	b := mkApp(t, s, "b")
-	plain, hash := secrets.NewToken(secrets.TokenPrefix)
+	plain, hash := secrets.NewToken(secrets.PREFIX_TOKEN)
 	tok, err := s.CreateToken(ctx, a.ID, "gitlab", hash)
 	if err != nil {
 		t.Fatal(err)
@@ -184,14 +184,21 @@ func TestSessionsAndPasswordReset(t *testing.T) {
 	}
 }
 
-func TestMigrationsIdempotent(t *testing.T) {
-	s := newStore(t)
-	if err := s.migrate(context.Background()); err != nil {
+func TestReopenKeepsData(t *testing.T) {
+	box, _ := secrets.NewBox(bytes.Repeat([]byte{1}, secrets.LENGTH_KEY_BYTES))
+	path := filepath.Join(t.TempDir(), "r.db")
+	s1, err := Open(path, box)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var v int
-	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != len(migrations) {
-		t.Fatalf("user_version = %d", v)
+	mkApp(t, s1, "web")
+	s1.Close()
+	s2, err := Open(path, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if _, err := s2.AppByName(context.Background(), "web"); err != nil {
+		t.Fatalf("after reopen: %v", err)
 	}
 }

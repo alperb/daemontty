@@ -1,6 +1,6 @@
 # 0005. Configuration via flags with DTY_* env fallbacks
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by 0016)
 - **Date:** 2026-12-27
 
 ## Context
