@@ -1,0 +1,32 @@
+# Architecture Decision Records
+
+Every decision that is expensive to reverse gets a short record here: the context, the decision, the alternatives and the consequences. Accepted records are not rewritten; a later record supersedes an earlier one. Decisions awaiting the maintainer's call are committed as **Proposed**.
+
+```
+# NNNN. Title
+
+- **Status:** Proposed | Accepted | Superseded by NNNN
+- **Date:** YYYY-MM-DD
+
+## Context
+## Decision
+## Alternatives considered
+## Consequences
+```
+
+| # | Title | Status |
+|---|---|---|
+| [0001](./0001-record-decisions.md) | Record decisions as ADRs | Accepted |
+| [0002](./0002-go-single-binary.md) | Go, single static binary | Accepted |
+| [0003](./0003-sqlite-pure-go.md) | SQLite via pure-Go driver | Accepted (amended by 0015) |
+| [0004](./0004-secrets-at-rest.md) | Secrets at rest | Accepted |
+| [0005](./0005-config-flags-and-env.md) | Config via flags and env | Accepted (amended by 0016) |
+| [0006](./0006-input-validation.md) | Input validation, never a shell | Accepted |
+| [0007](./0007-git-workflow.md) | Git workflow and rulesets | Accepted |
+| [0008](./0008-pr-size-limit.md) | PR size limit, stacked PRs | Accepted |
+| [0009](./0009-dty-short-name.md) | "dty" short name in identifiers | Accepted |
+| [0014](./0014-comment-policy.md) | Comments only carry missing context | Accepted |
+| [0015](./0015-migrations.md) | SQL migrations + migrate package | Accepted |
+| [0016](./0016-config-naming.md) | Kind-first config names | Accepted |
+| [0017](./0017-named-constants.md) | Named constants, SCREAMING_SNAKE | Accepted |
+| [0018](./0018-ci-required-tests.md) | CI tests gate merges to main | Accepted |
