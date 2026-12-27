@@ -10,7 +10,7 @@ import (
 
 func testBox(t *testing.T) *Box {
 	t.Helper()
-	b, err := NewBox(bytes.Repeat([]byte{7}, 32))
+	b, err := NewBox(bytes.Repeat([]byte{7}, LENGTH_KEY_BYTES))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,9 +38,9 @@ func TestBoxRoundTripAndAAD(t *testing.T) {
 }
 
 func TestNewToken(t *testing.T) {
-	p1, h1 := NewToken(TokenPrefix)
-	p2, _ := NewToken(TokenPrefix)
-	if !strings.HasPrefix(p1, TokenPrefix) || p1 == p2 {
+	p1, h1 := NewToken(PREFIX_TOKEN)
+	p2, _ := NewToken(PREFIX_TOKEN)
+	if !strings.HasPrefix(p1, PREFIX_TOKEN) || p1 == p2 {
 		t.Fatalf("bad tokens %q %q", p1, p2)
 	}
 	if HashToken(p1) != h1 || strings.Contains(h1, p1) {

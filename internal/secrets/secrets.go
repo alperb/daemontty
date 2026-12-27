@@ -16,11 +16,27 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Lets secret scanners recognise leaked deploy tokens.
-const TokenPrefix = "dty_"
+const (
+	// Lets secret scanners recognise leaked deploy tokens.
+	PREFIX_TOKEN = "dty_"
+
+	LENGTH_TOKEN_BYTES = 32
+	LENGTH_KEY_BYTES   = 32
+
+	LENGTH_PASSWORD_MINIMUM = 12
+	// bcrypt silently ignores everything past 72 bytes.
+	LENGTH_PASSWORD_MAXIMUM = 72
+	COST_BCRYPT             = 12
+
+	VERSION_BOX        = 1
+	LENGTH_BOX_VERSION = 1
+
+	PERMISSION_DIR_KEY  = 0o700
+	PERMISSION_FILE_KEY = 0o600
+)
 
 func NewToken(prefix string) (plain, hash string) {
-	b := make([]byte, 32)
+	b := make([]byte, LENGTH_TOKEN_BYTES)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // crypto/rand never fails on supported platforms
 	}
@@ -36,13 +52,13 @@ func HashToken(plain string) string {
 }
 
 func HashPassword(pw string) (string, error) {
-	if len(pw) < 12 {
-		return "", errors.New("password must be at least 12 characters")
+	if len(pw) < LENGTH_PASSWORD_MINIMUM {
+		return "", fmt.Errorf("password must be at least %d characters", LENGTH_PASSWORD_MINIMUM)
 	}
-	if len(pw) > 72 {
-		return "", errors.New("password must be at most 72 bytes (bcrypt limit)")
+	if len(pw) > LENGTH_PASSWORD_MAXIMUM {
+		return "", fmt.Errorf("password must be at most %d bytes", LENGTH_PASSWORD_MAXIMUM)
 	}
-	h, err := bcrypt.GenerateFromPassword([]byte(pw), 12)
+	h, err := bcrypt.GenerateFromPassword([]byte(pw), COST_BCRYPT)
 	return string(h), err
 }
 
@@ -50,16 +66,14 @@ func CheckPassword(hash, pw string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
 }
 
-// Ciphertext layout: version byte || 12-byte nonce || sealed.
+// Ciphertext layout: version byte || nonce || sealed.
 type Box struct {
 	aead cipher.AEAD
 }
 
-const boxVersion = 1
-
 func NewBox(key []byte) (*Box, error) {
-	if len(key) != 32 {
-		return nil, fmt.Errorf("encryption key must be 32 bytes, got %d", len(key))
+	if len(key) != LENGTH_KEY_BYTES {
+		return nil, fmt.Errorf("encryption key must be %d bytes, got %d", LENGTH_KEY_BYTES, len(key))
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -75,23 +89,23 @@ func NewBox(key []byte) (*Box, error) {
 func LoadOrCreateKey(path string) ([]byte, error) {
 	key, err := os.ReadFile(path)
 	if err == nil {
-		if len(key) != 32 {
-			return nil, fmt.Errorf("%s: expected 32 bytes, found %d", path, len(key))
+		if len(key) != LENGTH_KEY_BYTES {
+			return nil, fmt.Errorf("%s: expected %d bytes, found %d", path, LENGTH_KEY_BYTES, len(key))
 		}
 		return key, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	key = make([]byte, 32)
+	key = make([]byte, LENGTH_KEY_BYTES)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), PERMISSION_DIR_KEY); err != nil {
 		return nil, err
 	}
 	// O_EXCL: never clobber a key another process created concurrently.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, PERMISSION_FILE_KEY)
 	if err != nil {
 		return nil, err
 	}
@@ -109,17 +123,16 @@ func (b *Box) Seal(plaintext, aad []byte) []byte {
 	if _, err := rand.Read(nonce); err != nil {
 		panic(err)
 	}
-	out := make([]byte, 0, 1+len(nonce)+len(plaintext)+b.aead.Overhead())
-	out = append(out, boxVersion)
+	out := make([]byte, 0, LENGTH_BOX_VERSION+len(nonce)+len(plaintext)+b.aead.Overhead())
+	out = append(out, VERSION_BOX)
 	out = append(out, nonce...)
 	return b.aead.Seal(out, nonce, plaintext, aad)
 }
 
 func (b *Box) Open(ciphertext, aad []byte) ([]byte, error) {
-	ns := b.aead.NonceSize()
-	if len(ciphertext) < 1+ns || ciphertext[0] != boxVersion {
+	header := LENGTH_BOX_VERSION + b.aead.NonceSize()
+	if len(ciphertext) < header || ciphertext[0] != VERSION_BOX {
 		return nil, errors.New("malformed ciphertext")
 	}
-	nonce := ciphertext[1 : 1+ns]
-	return b.aead.Open(nil, nonce, ciphertext[1+ns:], aad)
+	return b.aead.Open(nil, ciphertext[LENGTH_BOX_VERSION:header], ciphertext[header:], aad)
 }
