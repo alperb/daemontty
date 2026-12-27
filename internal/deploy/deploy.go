@@ -1,6 +1,4 @@
-// Package deploy runs deploys: pull, start the new container next to the old
-// one, switch Caddy to it, then retire the old container. Any failure before
-// the switch leaves the previous container serving traffic.
+// Package deploy implements the pipeline described in ADR 0012.
 package deploy
 
 import (
@@ -20,7 +18,6 @@ import (
 	"github.com/alperb/daemontty/internal/store"
 )
 
-// Proxy is the part of the Caddy client the deployer needs.
 type Proxy interface {
 	Load(ctx context.Context, cfg []byte, force bool) error
 	Running(ctx context.Context) ([]byte, error)
@@ -34,12 +31,10 @@ type Deployer struct {
 	Timeout time.Duration
 	Log     *slog.Logger
 
-	// AdminDomain is routed to AdminUpstream (the daemon itself).
 	AdminDomain   string
 	AdminUpstream string
 
-	// StartupGrace is how long a new container must stay running before the
-	// traffic switch. Milestone 2 replaces this with an HTTP health check.
+	// Stand-in for the HTTP health check until Milestone 2.
 	StartupGrace time.Duration
 	PollInterval time.Duration
 
@@ -49,16 +44,15 @@ type Deployer struct {
 	wg      sync.WaitGroup
 }
 
-// Request is one deploy as asked for by CI or the admin.
+// Callers must validate Image and Env; Run passes them to Docker as-is.
 type Request struct {
-	Image   string            // already validated and normalised
-	Env     map[string]string // per-deploy overrides, already validated
-	Trigger string            // "api" (deploy token) or "admin"
+	Image   string
+	Env     map[string]string
+	Trigger string // "api" (deploy token) or "admin"
 	TokenID *int64
 }
 
-// lockApp serialises deploys/restarts per app. Concurrent CI pipelines queue
-// rather than fail.
+// Overlapping CI pipelines queue here instead of failing.
 func (d *Deployer) lockApp(ctx context.Context, appID int64) (func(), error) {
 	d.locksMu.Lock()
 	if d.locks == nil {
@@ -78,10 +72,8 @@ func (d *Deployer) lockApp(ctx context.Context, appID int64) (func(), error) {
 	}
 }
 
-// Start records a deploy and runs it in the background. The returned channel
-// receives the final deploy record once it reaches a terminal state. The
-// deploy is detached from ctx: a CI client disconnecting mid-deploy must not
-// leave a half-switched app.
+// The deploy is detached from ctx: a CI client disconnecting mid-deploy must
+// not leave a half-switched app.
 func (d *Deployer) Start(ctx context.Context, app store.App, req Request) (store.Deploy, <-chan store.Deploy, error) {
 	dep, err := d.Store.CreateDeploy(ctx, store.Deploy{
 		AppID: app.ID, Image: req.Image, EnvOverride: req.Env, Trigger: req.Trigger, TokenID: req.TokenID,
@@ -100,7 +92,6 @@ func (d *Deployer) Start(ctx context.Context, app store.App, req Request) (store
 	return dep, done, nil
 }
 
-// Wait blocks until all in-flight deploys finish (used on shutdown).
 func (d *Deployer) Wait() { d.wg.Wait() }
 
 type logBuf struct {
@@ -128,8 +119,6 @@ func containerName(app string, deployID int64) string {
 	return "dty-" + app + "-" + strconv.FormatInt(deployID, 10)
 }
 
-// envList merges stored env with per-deploy overrides (overrides win) into a
-// sorted KEY=VALUE list.
 func envList(base, override map[string]string) []string {
 	m := maps.Clone(base)
 	if m == nil {
@@ -223,7 +212,7 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 		// will converge the proxy back to whatever the database says.
 		return fail(fmt.Errorf("record current deploy: %w", err))
 	}
-	newID = "" // committed: never remove it from here on
+	newID = "" // the new container is live now; fail() must not remove it
 
 	if app.CurrentDeployID != nil {
 		if prev, err := d.Store.DeployByID(ctx, app.ID, *app.CurrentDeployID); err == nil && prev.ContainerID != "" {
@@ -252,12 +241,10 @@ func (d *Deployer) finish(dep store.Deploy, status store.DeployStatus, errMsg st
 	return final
 }
 
-// waitRunning requires the container to be running with a published port for
-// StartupGrace, so a crash-on-boot image never receives traffic.
 func (d *Deployer) waitRunning(ctx context.Context, id string, port int) (runtime.Container, error) {
 	deadline := time.Now().Add(d.StartupGrace)
 	for {
-		c, err := d.RT.Inspect(ctx, id, port)
+		c, err := d.RT.Inspect(ctx, id)
 		if err != nil {
 			return c, fmt.Errorf("inspect new container: %w", err)
 		}
@@ -278,8 +265,6 @@ func (d *Deployer) waitRunning(ctx context.Context, id string, port int) (runtim
 	}
 }
 
-// Restart restarts the app's current container and re-syncs the proxy (the
-// ephemeral host port may change across restarts).
 func (d *Deployer) Restart(ctx context.Context, app store.App) error {
 	unlock, err := d.lockApp(ctx, app.ID)
 	if err != nil {
@@ -300,10 +285,10 @@ func (d *Deployer) Restart(ctx context.Context, app store.App) error {
 	if err := d.RT.Restart(ctx, dep.ContainerID); err != nil {
 		return err
 	}
+	// Docker may hand out a different ephemeral host port after a restart.
 	return d.syncProxy(ctx, nil)
 }
 
-// DeleteApp removes the app's running container, its database rows, and its route.
 func (d *Deployer) DeleteApp(ctx context.Context, app store.App) error {
 	unlock, err := d.lockApp(ctx, app.ID)
 	if err != nil {
@@ -332,14 +317,12 @@ func (d *Deployer) DeleteApp(ctx context.Context, app store.App) error {
 	return nil
 }
 
-// Status is the observed state of an app's current deploy.
 type Status struct {
 	Deploy    *store.Deploy `json:"current_deploy"`
 	Running   bool          `json:"running"`
 	StartedAt *time.Time    `json:"deployed_at,omitempty"`
 }
 
-// AppStatus reports the current deploy and whether its container is running.
 func (d *Deployer) AppStatus(ctx context.Context, app store.App) (Status, error) {
 	if app.CurrentDeployID == nil {
 		return Status{}, nil
@@ -350,14 +333,13 @@ func (d *Deployer) AppStatus(ctx context.Context, app store.App) (Status, error)
 	}
 	dep.Log = ""
 	st := Status{Deploy: &dep, StartedAt: dep.FinishedAt}
-	if c, err := d.RT.Inspect(ctx, dep.ContainerID, app.Port); err == nil {
+	if c, err := d.RT.Inspect(ctx, dep.ContainerID); err == nil {
 		st.Running = c.Running
 	}
 	return st, nil
 }
 
-// routes computes the routing table from the database and live container
-// state. override substitutes a not-yet-committed container for an app.
+// override routes an app to a container that is not committed as current yet.
 func (d *Deployer) routes(ctx context.Context, override map[int64]runtime.Container) ([]caddy.Route, error) {
 	apps, err := d.Store.ListApps(ctx)
 	if err != nil {
@@ -374,7 +356,7 @@ func (d *Deployer) routes(ctx context.Context, override map[int64]runtime.Contai
 			if err != nil {
 				return nil, err
 			}
-			c, err = d.RT.Inspect(ctx, dep.ContainerID, app.Port)
+			c, err = d.RT.Inspect(ctx, dep.ContainerID)
 			if errors.Is(err, runtime.ErrNotFound) {
 				d.Log.Warn("current container missing", "app", app.Name, "container", dep.ContainerID)
 				continue
@@ -384,7 +366,7 @@ func (d *Deployer) routes(ctx context.Context, override map[int64]runtime.Contai
 			}
 		}
 		if c.HostPort == 0 {
-			continue // stopped container: drop the route rather than proxy to a dead port
+			continue
 		}
 		routes = append(routes, caddy.Route{Host: app.Domain, Upstream: "127.0.0.1:" + strconv.Itoa(c.HostPort)})
 	}
@@ -405,9 +387,8 @@ func (d *Deployer) syncProxy(ctx context.Context, override map[int64]runtime.Con
 	return d.Proxy.Load(ctx, cfg, false)
 }
 
-// Reconcile makes Caddy match the database: it re-reads container ports and
-// force-loads the config if Caddy is running anything else (e.g. after a
-// Caddy restart or a container restart that changed its ephemeral port).
+// Heals drift the deploy path can't see: Caddy restarting with its default
+// config, or Docker restarting a container on a new ephemeral port.
 func (d *Deployer) Reconcile(ctx context.Context) error {
 	d.syncMu.Lock()
 	defer d.syncMu.Unlock()
@@ -426,7 +407,6 @@ func (d *Deployer) Reconcile(ctx context.Context) error {
 	return d.Proxy.Load(ctx, cfg, true)
 }
 
-// ReconcileLoop runs Reconcile every interval until ctx is done.
 func (d *Deployer) ReconcileLoop(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()

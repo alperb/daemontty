@@ -1,7 +1,5 @@
-// Package caddy renders DaemonTTY's routing table into a Caddy JSON config
-// and applies it through Caddy's admin API. DaemonTTY owns the whole Caddy
-// config (ADR 0010): every sync replaces it wholesale, so the result is a
-// pure function of the database plus container state.
+// Package caddy owns Caddy's entire config (ADR 0010): every sync replaces it
+// wholesale, so the running config is a pure function of the routing table.
 package caddy
 
 import (
@@ -17,19 +15,18 @@ import (
 	"time"
 )
 
-// Route sends HTTPS traffic for Host to Upstream (host:port).
 type Route struct {
 	Host     string
 	Upstream string
 }
 
 type Options struct {
-	Listen    string // e.g. ":443"
-	ACMEEmail string // optional
+	Listen    string
+	ACMEEmail string
 }
 
-// Build renders a complete Caddy config. Routes are sorted so identical inputs
-// produce identical bytes (which lets Client skip no-op reloads).
+// Routes are sorted so identical tables produce identical bytes, which is
+// what lets Client.Load skip no-op reloads.
 func Build(routes []Route, opt Options) ([]byte, error) {
 	sorted := append([]Route(nil), routes...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Host < sorted[j].Host })
@@ -77,7 +74,6 @@ func Build(routes []Route, opt Options) ([]byte, error) {
 	return json.Marshal(cfg)
 }
 
-// Client talks to Caddy's admin API.
 type Client struct {
 	AdminURL string
 	HTTP     *http.Client
@@ -90,8 +86,7 @@ func NewClient(adminURL string) *Client {
 	return &Client{AdminURL: strings.TrimRight(adminURL, "/"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 }
 
-// Load replaces Caddy's running config with cfg. If cfg equals the last
-// config successfully loaded by this client, it is a no-op unless force.
+// Without force, loading the config this client last loaded successfully is a no-op.
 func (c *Client) Load(ctx context.Context, cfg []byte, force bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -116,8 +111,6 @@ func (c *Client) Load(ctx context.Context, cfg []byte, force bool) error {
 	return nil
 }
 
-// Running fetches Caddy's current config, used by the reconciler to detect
-// that Caddy restarted with a different config (e.g. its default Caddyfile).
 func (c *Client) Running(ctx context.Context) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.AdminURL+"/config/", nil)
 	if err != nil {
@@ -134,7 +127,6 @@ func (c *Client) Running(ctx context.Context) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 }
 
-// Equivalent reports whether two JSON configs are semantically equal.
 func Equivalent(a, b []byte) bool {
 	var x, y any
 	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {

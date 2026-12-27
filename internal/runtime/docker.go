@@ -19,12 +19,11 @@ import (
 
 var ErrNotFound = errors.New("container not found")
 
-// Docker implements Runtime with the official Docker Engine API client.
 type Docker struct {
 	cli *client.Client
 }
 
-// NewDocker connects to host ("" = DOCKER_HOST or the default socket).
+// An empty host falls back to DOCKER_HOST, then the default socket.
 func NewDocker(host string) (*Docker, error) {
 	opts := []client.Opt{client.FromEnv}
 	if host != "" {
@@ -58,8 +57,8 @@ func (d *Docker) Pull(ctx context.Context, image string, auth *RegistryAuth, log
 		return err
 	}
 	defer resp.Close()
-	// Docker streams one JSON message per layer update; log only status
-	// transitions (not byte-level progress) so deploy logs stay readable.
+	// Docker emits a message per progress tick; keeping only status changes
+	// stops a single pull from flooding the deploy log.
 	last := map[string]string{}
 	for msg, err := range resp.JSONMessages(ctx) {
 		if err != nil {
@@ -93,8 +92,7 @@ func (d *Docker) Run(ctx context.Context, spec RunSpec) (string, error) {
 		ExposedPorts: network.PortSet{port: {}},
 	}
 	host := &container.HostConfig{
-		// Publish only on loopback with an ephemeral host port: Caddy is the
-		// only way in from the outside (ADR 0010).
+		// Loopback only: Caddy must be the sole way in (ADR 0010).
 		PortBindings:  network.PortMap{port: {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"}}},
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		LogConfig: container.LogConfig{
@@ -113,7 +111,7 @@ func (d *Docker) Run(ctx context.Context, spec RunSpec) (string, error) {
 	return res.ID, nil
 }
 
-func (d *Docker) Inspect(ctx context.Context, id string, port int) (Container, error) {
+func (d *Docker) Inspect(ctx context.Context, id string) (Container, error) {
 	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if cerrdefs.IsNotFound(err) {
 		return Container{}, ErrNotFound
@@ -129,11 +127,12 @@ func (d *Docker) Inspect(ctx context.Context, id string, port int) (Container, e
 	if c.State != nil {
 		out.Running = c.State.Running
 	}
-	if p, ok := network.PortFrom(uint16(port), network.TCP); ok && c.NetworkSettings != nil {
-		for _, b := range c.NetworkSettings.Ports[p] {
-			if n, err := strconv.Atoi(b.HostPort); err == nil && b.HostIP.IsLoopback() {
-				out.HostPort = n
-				break
+	if c.NetworkSettings != nil {
+		for _, bindings := range c.NetworkSettings.Ports {
+			for _, b := range bindings {
+				if n, err := strconv.Atoi(b.HostPort); err == nil && b.HostIP.IsLoopback() {
+					out.HostPort = n
+				}
 			}
 		}
 	}

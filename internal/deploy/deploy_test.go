@@ -20,15 +20,14 @@ import (
 	"github.com/alperb/daemontty/internal/store"
 )
 
-// fakeRT is an in-memory container runtime.
 type fakeRT struct {
 	mu         sync.Mutex
 	containers map[string]*runtime.Container
 	specs      map[string]runtime.RunSpec
 	nextPort   int
 	pullErr    error
-	exitOnRun  bool // new containers crash immediately
-	inFlight   int  // concurrent Pull calls
+	exitOnRun  bool
+	inFlight   int
 	maxFlight  int
 	pullDelay  time.Duration
 	removed    []string
@@ -63,7 +62,7 @@ func (f *fakeRT) Run(ctx context.Context, spec runtime.RunSpec) (string, error) 
 	return id, nil
 }
 
-func (f *fakeRT) Inspect(ctx context.Context, id string, port int) (runtime.Container, error) {
+func (f *fakeRT) Inspect(ctx context.Context, id string) (runtime.Container, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.containers[id]
@@ -109,7 +108,6 @@ func (f *fakeRT) running() []string {
 	return ids
 }
 
-// fakeProxy records the last loaded config.
 type fakeProxy struct {
 	mu      sync.Mutex
 	cfg     []byte
@@ -318,7 +316,6 @@ func TestEnvMergeAndRegistryAuth(t *testing.T) {
 	if strings.Contains(d.Log, "override") || strings.Contains(d.Log, "stored") {
 		t.Fatal("env values leaked into deploy log")
 	}
-	// Overrides are not persisted to the app's stored env.
 	stored, _ := e.st.Env(ctx, e.app.ID)
 	if stored["B"] != "stored" || stored["C"] != "" {
 		t.Fatalf("stored env changed: %v", stored)
@@ -379,6 +376,24 @@ func TestRestartAndReconcile(t *testing.T) {
 	e.d.Reconcile(ctx)
 	if e.proxy.loads != loads {
 		t.Fatal("reconcile reloaded an up-to-date config")
+	}
+}
+
+func TestPortChangeKeepsRouteUntilNextDeploy(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.deploy(t, "img:1", nil)
+	app, _ := e.st.AppByID(ctx, e.app.ID)
+	app.Port = 9999
+	if _, err := e.st.UpdateApp(ctx, app); err != nil {
+		t.Fatal(err)
+	}
+	e.proxy.cfg = []byte(`{}`)
+	if err := e.d.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.proxy.routesTo("web.example.com"); got != "127.0.0.1:40001" {
+		t.Fatalf("route after port change = %q", got)
 	}
 }
 

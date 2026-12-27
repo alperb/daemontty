@@ -37,7 +37,7 @@ func TestDockerLifecycle(t *testing.T) {
 
 	var c Container
 	for range 50 {
-		if c, err = d.Inspect(ctx, id, 80); err == nil && c.Running && c.HostPort != 0 {
+		if c, err = d.Inspect(ctx, id); err == nil && c.Running && c.HostPort != 0 {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -68,7 +68,7 @@ func TestDockerLifecycle(t *testing.T) {
 	if err := d.Remove(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Inspect(ctx, id, 80); err != ErrNotFound {
+	if _, err := d.Inspect(ctx, id); err != ErrNotFound {
 		t.Fatalf("after remove: %v", err)
 	}
 	if err := d.Remove(ctx, id); err != nil {
