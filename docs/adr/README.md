@@ -1,0 +1,26 @@
+# Architecture Decision Records
+
+Every decision that is expensive to reverse gets a short record here: the context, the decision, the alternatives and the consequences. Accepted records are not rewritten; a later record supersedes an earlier one. Decisions awaiting the maintainer's call are committed as **Proposed**.
+
+```
+# NNNN. Title
+
+- **Status:** Proposed | Accepted | Superseded by NNNN
+- **Date:** YYYY-MM-DD
+
+## Context
+## Decision
+## Alternatives considered
+## Consequences
+```
+
+| # | Title | Status |
+|---|---|---|
+| [0001](./0001-record-decisions.md) | Record decisions as ADRs | Accepted |
+| [0002](./0002-go-single-binary.md) | Go, single static binary | Accepted |
+| [0003](./0003-sqlite-pure-go.md) | SQLite via pure-Go driver | Accepted |
+| [0004](./0004-secrets-at-rest.md) | Secrets at rest | Accepted |
+| [0005](./0005-config-flags-and-env.md) | Config via flags and env | Accepted |
+| [0006](./0006-input-validation.md) | Input validation, never a shell | Accepted |
+| [0007](./0007-git-workflow.md) | Git workflow and rulesets | Accepted |
+| [0008](./0008-pr-size-limit.md) | PR size limit, stacked PRs | Accepted |
