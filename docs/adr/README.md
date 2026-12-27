@@ -24,3 +24,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0006](./0006-input-validation.md) | Input validation, never a shell | Accepted |
 | [0007](./0007-git-workflow.md) | Git workflow and rulesets | Accepted |
 | [0008](./0008-pr-size-limit.md) | PR size limit, stacked PRs | Accepted |
+| [0009](./0009-dty-short-name.md) | "dty" short name in identifiers | Accepted |

@@ -17,7 +17,7 @@ Three kinds of secret need different treatment:
 
 ## Decision
 
-- **Deploy and session tokens** are 32 random bytes, base64url-encoded. Deploy tokens carry a `dtty_` prefix so secret scanners and humans can recognise them. Only `sha256(token)` is stored, and lookup is by hash. A slow KDF adds nothing for 256-bit random values. Hashing also means no timing-sensitive string comparison.
+- **Deploy and session tokens** are 32 random bytes, base64url-encoded. Deploy tokens carry a `dty_` prefix so secret scanners and humans can recognise them. Only `sha256(token)` is stored, and lookup is by hash. A slow KDF adds nothing for 256-bit random values. Hashing also means no timing-sensitive string comparison.
 - **The admin password** is hashed with **bcrypt** (cost 12, `golang.org/x/crypto/bcrypt`). It must be 12–72 bytes. Changing it deletes every session.
 - **Env vars, per-deploy env overrides and registry passwords** are encrypted with **AES-256-GCM** (standard library). The format is `version || nonce || ciphertext`. Each value is sealed with *additional authenticated data* naming its slot (`env:<app_id>:<KEY>`, `registry:<app_id>`, `deploy-env:<app_id>`). A ciphertext copied into another app's row therefore fails to decrypt instead of silently leaking.
 - **The master key** is 32 random bytes in `<data-dir>/secret.key`. It is created on first start with mode `0600` and `O_EXCL`.

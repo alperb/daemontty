@@ -15,7 +15,7 @@ Terminal-first deploy target for CI: the pipeline builds the image, DaemonTTY de
 ## Layout
 
 - `cmd/daemontty/`: entry point (`serve`, `set-password`).
-- `internal/config`: flags with `DAEMONTTY_*` env fallbacks.
+- `internal/config`: flags with `DTY_*` env fallbacks.
 - `internal/secrets`: tokens, bcrypt, AES-GCM box.
 - `internal/validate`: input validation.
 - `internal/store`: SQLite schema, migrations and queries.

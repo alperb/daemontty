@@ -1,4 +1,4 @@
-# 0005. Configuration via flags with DAEMONTTY_* env fallbacks
+# 0005. Configuration via flags with DTY_* env fallbacks
 
 - **Status:** Accepted
 - **Date:** 2026-12-27
@@ -9,7 +9,7 @@ The daemon needs about eight settings (data dir, listen address, admin domain, C
 
 ## Decision
 
-- Every setting is a command-line flag whose default comes from a `DAEMONTTY_<NAME>` environment variable, for example `--admin-domain` / `DAEMONTTY_ADMIN_DOMAIN`.
+- Every setting is a command-line flag whose default comes from a `DTY_<NAME>` environment variable, for example `--admin-domain` / `DTY_ADMIN_DOMAIN`.
 - The installer writes `/etc/daemontty/daemontty.env` and the systemd unit loads it. `daemontty.env.example` in the repo documents every variable.
 - No config-file format (TOML/YAML) and no config library.
 

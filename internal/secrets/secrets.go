@@ -21,7 +21,7 @@ import (
 
 // TokenPrefix marks DaemonTTY deploy tokens so they are recognisable in logs
 // and by secret scanners.
-const TokenPrefix = "dtty_"
+const TokenPrefix = "dty_"
 
 // NewToken returns a fresh random token (prefix + 32 random bytes, base64url)
 // and its hash for storage. The plaintext is shown to the user exactly once.
