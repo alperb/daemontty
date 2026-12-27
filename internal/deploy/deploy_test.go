@@ -21,17 +21,18 @@ import (
 )
 
 type fakeRT struct {
-	mu         sync.Mutex
-	containers map[string]*runtime.Container
-	specs      map[string]runtime.RunSpec
-	nextPort   int
-	pullErr    error
-	exitOnRun  bool
-	inFlight   int
-	maxFlight  int
-	pullDelay  time.Duration
-	removed    []string
-	authSeen   *runtime.RegistryAuth
+	mu          sync.Mutex
+	containers  map[string]*runtime.Container
+	specs       map[string]runtime.RunSpec
+	nextPort    int
+	pullErr     error
+	exitOnRun   bool
+	restartLoop bool
+	inFlight    int
+	maxFlight   int
+	pullDelay   time.Duration
+	removed     []string
+	authSeen    *runtime.RegistryAuth
 }
 
 func newFakeRT() *fakeRT {
@@ -57,7 +58,7 @@ func (f *fakeRT) Run(ctx context.Context, spec runtime.RunSpec) (string, error) 
 	defer f.mu.Unlock()
 	id := fmt.Sprintf("c%d", len(f.specs)+1)
 	f.nextPort++
-	f.containers[id] = &runtime.Container{ID: id, Name: spec.Name, Image: spec.Image, Running: !f.exitOnRun, HostPort: f.nextPort, Labels: spec.Labels}
+	f.containers[id] = &runtime.Container{ID: id, Name: spec.Name, Image: spec.Image, Running: !f.exitOnRun, Restarts: restarts(f.restartLoop), HostPort: f.nextPort, Labels: spec.Labels}
 	f.specs[id] = spec
 	return id, nil
 }
@@ -278,6 +279,26 @@ func TestCrashOnBootIsNotSwitchedTo(t *testing.T) {
 	}
 	if _, ok := e.rt.containers["c2"]; ok {
 		t.Fatal("crashed container not cleaned up")
+	}
+}
+
+func restarts(loop bool) int {
+	if loop {
+		return 1
+	}
+	return 0
+}
+
+func TestRestartLoopIsACrash(t *testing.T) {
+	e := setup(t)
+	d1 := e.deploy(t, "img:1", nil)
+	e.rt.restartLoop = true
+	d2 := e.deploy(t, "img:flapping", nil)
+	if d2.Status != store.StatusFailed || !strings.Contains(d2.Error, "exited during startup") {
+		t.Fatalf("d2 = %+v", d2)
+	}
+	if *e.current(t) != d1.ID {
+		t.Fatal("switched to a restart-looping container")
 	}
 }
 

@@ -263,7 +263,9 @@ func (d *Deployer) waitRunning(ctx context.Context, id string, port int) (runtim
 		if err != nil {
 			return c, fmt.Errorf("inspect new container: %w", err)
 		}
-		if !c.Running {
+		// The unless-stopped policy restarts a crashing container, so a restart
+		// during the grace period is a crash even if it is momentarily up.
+		if !c.Running || c.Restarts > 0 {
 			return c, errors.New("new container exited during startup (check the app logs)")
 		}
 		// Docker fills in port bindings shortly after start, so a missing

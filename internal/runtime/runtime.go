@@ -31,6 +31,7 @@ type Container struct {
 	Name     string
 	Image    string
 	Running  bool
+	Restarts int
 	HostPort int // 0 when the container is stopped
 	Labels   map[string]string
 }

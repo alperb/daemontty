@@ -131,8 +131,9 @@ func (d *Docker) Inspect(ctx context.Context, id string) (Container, error) {
 		out.Image, out.Labels = c.Config.Image, c.Config.Labels
 	}
 	if c.State != nil {
-		out.Running = c.State.Running
+		out.Running = c.State.Running && !c.State.Restarting
 	}
+	out.Restarts = c.RestartCount
 	if c.NetworkSettings != nil {
 		for _, bindings := range c.NetworkSettings.Ports {
 			for _, b := range bindings {
