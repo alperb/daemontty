@@ -18,6 +18,14 @@ import (
 	"github.com/alperb/daemontty/internal/store"
 )
 
+const (
+	PREFIX_CONTAINER          = "dty-"
+	HOST_UPSTREAM             = "127.0.0.1"
+	FORMAT_LOG_TIME           = "15:04:05"
+	LENGTH_CONTAINER_ID_SHORT = 12
+	DURATION_RECORD_RESULT    = 10 * time.Second
+)
+
 type Proxy interface {
 	Load(ctx context.Context, cfg []byte, force bool) error
 	Running(ctx context.Context) ([]byte, error)
@@ -106,7 +114,7 @@ func (l *logBuf) Write(p []byte) (int, error) {
 }
 
 func (l *logBuf) printf(format string, args ...any) {
-	fmt.Fprintf(l, time.Now().UTC().Format("15:04:05")+" "+format+"\n", args...)
+	fmt.Fprintf(l, time.Now().UTC().Format(FORMAT_LOG_TIME)+" "+format+"\n", args...)
 }
 
 func (l *logBuf) String() string {
@@ -116,7 +124,14 @@ func (l *logBuf) String() string {
 }
 
 func containerName(app string, deployID int64) string {
-	return "dty-" + app + "-" + strconv.FormatInt(deployID, 10)
+	return PREFIX_CONTAINER + app + "-" + strconv.FormatInt(deployID, 10)
+}
+
+func shortID(id string) string {
+	if len(id) > LENGTH_CONTAINER_ID_SHORT {
+		return id[:LENGTH_CONTAINER_ID_SHORT]
+	}
+	return id
 }
 
 func envList(base, override map[string]string) []string {
@@ -139,7 +154,7 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 	fail := func(err error) store.Deploy {
 		log.printf("deploy failed: %v", err)
 		if newID != "" {
-			log.printf("removing new container %.12s; previous version keeps serving", newID)
+			log.printf("removing new container %s; previous version keeps serving", shortID(newID))
 			if rerr := d.RT.Remove(context.WithoutCancel(ctx), newID); rerr != nil {
 				log.printf("cleanup failed: %v", rerr)
 			}
@@ -193,13 +208,13 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 	if err := d.Store.SetDeployContainer(ctx, dep.ID, newID); err != nil {
 		return fail(err)
 	}
-	log.printf("container %.12s started", newID)
+	log.printf("container %s started", shortID(newID))
 
 	c, err := d.waitRunning(ctx, newID, app.Port)
 	if err != nil {
 		return fail(err)
 	}
-	log.printf("container running, published on 127.0.0.1:%d", c.HostPort)
+	log.printf("container running, published on %s:%d", HOST_UPSTREAM, c.HostPort)
 
 	// Switch traffic first, then commit: if Caddy rejects the config the
 	// database still points at the old container and nothing changed.
@@ -216,7 +231,7 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 
 	if app.CurrentDeployID != nil {
 		if prev, err := d.Store.DeployByID(ctx, app.ID, *app.CurrentDeployID); err == nil && prev.ContainerID != "" {
-			log.printf("stopping previous container %.12s (deploy #%d); image kept for rollback", prev.ContainerID, prev.ID)
+			log.printf("stopping previous container %s (deploy #%d); image kept for rollback", shortID(prev.ContainerID), prev.ID)
 			if err := d.RT.Remove(ctx, prev.ContainerID); err != nil {
 				log.printf("warning: could not remove previous container: %v", err)
 			}
@@ -227,7 +242,7 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 }
 
 func (d *Deployer) finish(dep store.Deploy, status store.DeployStatus, errMsg string, log *logBuf) store.Deploy {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), DURATION_RECORD_RESULT)
 	defer cancel()
 	if err := d.Store.FinishDeploy(ctx, dep.ID, status, errMsg, log.String()); err != nil {
 		d.Log.Error("record deploy result", "deploy", dep.ID, "err", err)
@@ -251,10 +266,12 @@ func (d *Deployer) waitRunning(ctx context.Context, id string, port int) (runtim
 		if !c.Running {
 			return c, errors.New("new container exited during startup (check the app logs)")
 		}
-		if c.HostPort == 0 {
-			return c, fmt.Errorf("container port %d is not published", port)
-		}
+		// Docker fills in port bindings shortly after start, so a missing
+		// port only counts as a failure once the grace period is over.
 		if !time.Now().Before(deadline) {
+			if c.HostPort == 0 {
+				return c, fmt.Errorf("container port %d is not published", port)
+			}
 			return c, nil
 		}
 		select {
@@ -368,7 +385,7 @@ func (d *Deployer) routes(ctx context.Context, override map[int64]runtime.Contai
 		if c.HostPort == 0 {
 			continue
 		}
-		routes = append(routes, caddy.Route{Host: app.Domain, Upstream: "127.0.0.1:" + strconv.Itoa(c.HostPort)})
+		routes = append(routes, caddy.Route{Host: app.Domain, Upstream: HOST_UPSTREAM + ":" + strconv.Itoa(c.HostPort)})
 	}
 	return routes, nil
 }

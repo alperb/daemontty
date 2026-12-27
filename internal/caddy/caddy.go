@@ -15,6 +15,16 @@ import (
 	"time"
 )
 
+const (
+	NAME_SERVER             = "dty"
+	DEFAULT_HOST_LISTEN     = ":443"
+	PATH_ADMIN_LOAD         = "/load"
+	PATH_ADMIN_CONFIG       = "/config/"
+	DURATION_ADMIN_TIMEOUT  = 30 * time.Second
+	SIZE_ERROR_BODY_MAXIMUM = 4 << 10
+	SIZE_CONFIG_MAXIMUM     = 8 << 20
+)
+
 type Route struct {
 	Host     string
 	Upstream string
@@ -45,13 +55,13 @@ func Build(routes []Route, opt Options) ([]byte, error) {
 	}
 	listen := opt.Listen
 	if listen == "" {
-		listen = ":443"
+		listen = DEFAULT_HOST_LISTEN
 	}
 	cfg := obj{
 		"apps": obj{
 			"http": obj{
 				"servers": obj{
-					"dty": obj{
+					NAME_SERVER: obj{
 						"listen": []string{listen},
 						"routes": rs,
 					},
@@ -83,7 +93,7 @@ type Client struct {
 }
 
 func NewClient(adminURL string) *Client {
-	return &Client{AdminURL: strings.TrimRight(adminURL, "/"), HTTP: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{AdminURL: strings.TrimRight(adminURL, "/"), HTTP: &http.Client{Timeout: DURATION_ADMIN_TIMEOUT}}
 }
 
 // Without force, loading the config this client last loaded successfully is a no-op.
@@ -93,7 +103,7 @@ func (c *Client) Load(ctx context.Context, cfg []byte, force bool) error {
 	if !force && bytes.Equal(cfg, c.last) {
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.AdminURL+"/load", bytes.NewReader(cfg))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.AdminURL+PATH_ADMIN_LOAD, bytes.NewReader(cfg))
 	if err != nil {
 		return err
 	}
@@ -104,7 +114,7 @@ func (c *Client) Load(ctx context.Context, cfg []byte, force bool) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, SIZE_ERROR_BODY_MAXIMUM))
 		return fmt.Errorf("caddy rejected config (%s): %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 	c.last = append(c.last[:0], cfg...)
@@ -112,7 +122,7 @@ func (c *Client) Load(ctx context.Context, cfg []byte, force bool) error {
 }
 
 func (c *Client) Running(ctx context.Context) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.AdminURL+"/config/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.AdminURL+PATH_ADMIN_CONFIG, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +134,7 @@ func (c *Client) Running(ctx context.Context) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("caddy admin API: %s", resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return io.ReadAll(io.LimitReader(resp.Body, SIZE_CONFIG_MAXIMUM))
 }
 
 func Equivalent(a, b []byte) bool {

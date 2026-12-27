@@ -17,19 +17,25 @@ import (
 	"github.com/moby/moby/client"
 )
 
+const (
+	PREFIX_DOCKER_SOCKET_URL = "unix://"
+	HOST_PUBLISH             = "127.0.0.1"
+	// Port "0" makes Docker pick a free ephemeral host port.
+	PORT_HOST_EPHEMERAL     = "0"
+	SECONDS_STOP_GRACE      = 10
+	DRIVER_LOG              = "json-file"
+	SIZE_LOG_FILE_MAXIMUM   = "10m"
+	COUNT_LOG_FILES_MAXIMUM = "3"
+)
+
 var ErrNotFound = errors.New("container not found")
 
 type Docker struct {
 	cli *client.Client
 }
 
-// An empty host falls back to DOCKER_HOST, then the default socket.
-func NewDocker(host string) (*Docker, error) {
-	opts := []client.Opt{client.FromEnv}
-	if host != "" {
-		opts = append(opts, client.WithHost(host))
-	}
-	cli, err := client.New(opts...)
+func NewDocker(pathSocket string) (*Docker, error) {
+	cli, err := client.New(client.WithHost(PREFIX_DOCKER_SOCKET_URL + pathSocket))
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +99,11 @@ func (d *Docker) Run(ctx context.Context, spec RunSpec) (string, error) {
 	}
 	host := &container.HostConfig{
 		// Loopback only: Caddy must be the sole way in (ADR 0010).
-		PortBindings:  network.PortMap{port: {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"}}},
+		PortBindings:  network.PortMap{port: {{HostIP: netip.MustParseAddr(HOST_PUBLISH), HostPort: PORT_HOST_EPHEMERAL}}},
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		LogConfig: container.LogConfig{
-			Type:   "json-file",
-			Config: map[string]string{"max-size": "10m", "max-file": "3"},
+			Type:   DRIVER_LOG,
+			Config: map[string]string{"max-size": SIZE_LOG_FILE_MAXIMUM, "max-file": COUNT_LOG_FILES_MAXIMUM},
 		},
 	}
 	res, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: spec.Name, Config: cfg, HostConfig: host})
@@ -140,7 +146,7 @@ func (d *Docker) Inspect(ctx context.Context, id string) (Container, error) {
 }
 
 func (d *Docker) Remove(ctx context.Context, id string) error {
-	timeout := 10
+	timeout := SECONDS_STOP_GRACE
 	_, err := d.cli.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: &timeout})
 	if err != nil && !cerrdefs.IsNotFound(err) {
 		return err
@@ -153,7 +159,7 @@ func (d *Docker) Remove(ctx context.Context, id string) error {
 }
 
 func (d *Docker) Restart(ctx context.Context, id string) error {
-	timeout := 10
+	timeout := SECONDS_STOP_GRACE
 	_, err := d.cli.ContainerRestart(ctx, id, client.ContainerRestartOptions{Timeout: &timeout})
 	if cerrdefs.IsNotFound(err) {
 		return ErrNotFound

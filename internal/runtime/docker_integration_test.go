@@ -1,6 +1,8 @@
 //go:build integration
 
-// Run with a local Docker daemon:  go test -tags integration ./internal/runtime
+// Run against a local Docker engine:
+//
+//	DTY_PATH_DOCKER_SOCKET=/path/to/docker.sock go test -tags integration ./internal/runtime
 package runtime
 
 import (
@@ -16,7 +18,11 @@ import (
 func TestDockerLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	d, err := NewDocker("")
+	pathSocket := os.Getenv("DTY_PATH_DOCKER_SOCKET")
+	if pathSocket == "" {
+		pathSocket = "/var/run/docker.sock"
+	}
+	d, err := NewDocker(pathSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
