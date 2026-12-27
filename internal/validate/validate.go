@@ -1,6 +1,4 @@
-// Package validate checks user-supplied identifiers before they reach Docker,
-// Caddy or the database. Nothing here ever reaches a shell, but strict
-// validation keeps container names, labels and proxy config predictable.
+// Package validate is the single gate for user input (ADR 0006).
 package validate
 
 import (
@@ -19,7 +17,7 @@ var (
 	pathRe    = regexp.MustCompile(`^/[A-Za-z0-9._~!$&'()*+,;=:@/%-]{0,255}$`)
 )
 
-// AppName: lowercase DNS-label-ish, 1–40 chars. Used in container names and URLs.
+// App names end up in container names and URLs, hence the DNS-label shape.
 func AppName(s string) error {
 	if !appNameRe.MatchString(s) {
 		return errors.New("app name must be 1-40 chars of a-z, 0-9 and '-', not starting or ending with '-'")
@@ -27,7 +25,6 @@ func AppName(s string) error {
 	return nil
 }
 
-// Domain: a plain hostname (no scheme, port, path or wildcard).
 func Domain(s string) error {
 	if len(s) == 0 || len(s) > 253 {
 		return errors.New("domain must be 1-253 characters")
@@ -47,7 +44,6 @@ func Domain(s string) error {
 	return nil
 }
 
-// Port: a container TCP port.
 func Port(p int) error {
 	if p < 1 || p > 65535 {
 		return errors.New("port must be between 1 and 65535")
@@ -55,7 +51,7 @@ func Port(p int) error {
 	return nil
 }
 
-// HealthPath: an absolute URL path, empty means "no HTTP health check".
+// An empty health path disables the HTTP health check.
 func HealthPath(s string) error {
 	if s == "" {
 		return nil
@@ -66,7 +62,6 @@ func HealthPath(s string) error {
 	return nil
 }
 
-// EnvKey: POSIX-style environment variable name.
 func EnvKey(s string) error {
 	if !envKeyRe.MatchString(s) {
 		return fmt.Errorf("invalid env var name %q", s)
@@ -74,7 +69,6 @@ func EnvKey(s string) error {
 	return nil
 }
 
-// EnvValue: any string without NUL bytes, at most 32 KiB.
 func EnvValue(s string) error {
 	if strings.ContainsRune(s, 0) {
 		return errors.New("env var value must not contain NUL bytes")
@@ -85,9 +79,7 @@ func EnvValue(s string) error {
 	return nil
 }
 
-// Image validates a Docker image reference with the same grammar the Docker
-// engine uses (github.com/distribution/reference), and returns it in
-// normalised form (e.g. "nginx" -> "docker.io/library/nginx:latest").
+// Returns the normalised reference, e.g. "nginx" -> "docker.io/library/nginx:latest".
 func Image(s string) (string, error) {
 	if s == "" {
 		return "", errors.New("image is required")

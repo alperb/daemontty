@@ -1,5 +1,3 @@
-// Package store persists DaemonTTY state in SQLite: the admin credential,
-// sessions, apps, encrypted env vars, deploy tokens and deploy history.
 package store
 
 import (
@@ -13,7 +11,7 @@ import (
 
 	"github.com/alperb/daemontty/internal/secrets"
 
-	_ "modernc.org/sqlite" // pure-Go SQLite driver: keeps the binary static (no cgo)
+	_ "modernc.org/sqlite" // cgo-free, keeps the binary static (ADR 0003)
 )
 
 var (
@@ -27,7 +25,6 @@ type Store struct {
 	now func() time.Time
 }
 
-// Open opens (and migrates) the database at path. box encrypts secrets at rest.
 func Open(path string, box *secrets.Box) (*Store, error) {
 	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
@@ -47,8 +44,8 @@ func Open(path string, box *secrets.Box) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// migrations[i] produces schema version i+1. Append only; never edit an entry.
 var migrations = []string{
-	// 1: initial schema
 	`
 CREATE TABLE admin (
 	id            INTEGER PRIMARY KEY CHECK (id = 1),
@@ -134,8 +131,6 @@ func isUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
-// ---------------------------------------------------------------- admin
-
 func (s *Store) SetAdminPassword(ctx context.Context, hash string) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO admin (id, password_hash, updated_at) VALUES (1, ?, ?)
@@ -149,7 +144,7 @@ func (s *Store) SetAdminPassword(ctx context.Context, hash string) error {
 	return err
 }
 
-// AdminPasswordHash returns ErrNotFound until set-password has been run.
+// Returns ErrNotFound until set-password has been run.
 func (s *Store) AdminPasswordHash(ctx context.Context) (string, error) {
 	var h string
 	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM admin WHERE id = 1`).Scan(&h)
@@ -158,8 +153,6 @@ func (s *Store) AdminPasswordHash(ctx context.Context) (string, error) {
 	}
 	return h, err
 }
-
-// ---------------------------------------------------------------- sessions
 
 func (s *Store) CreateSession(ctx context.Context, tokenHash string, ttl time.Duration) error {
 	now := s.now()
@@ -189,8 +182,6 @@ func (s *Store) PruneSessions(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, s.now().Unix())
 	return err
 }
-
-// ---------------------------------------------------------------- apps
 
 type App struct {
 	ID              int64     `json:"-"`
@@ -262,7 +253,6 @@ func (s *Store) ListApps(ctx context.Context) ([]App, error) {
 	return apps, rows.Err()
 }
 
-// UpdateApp updates the mutable settings (domain, port, health path).
 func (s *Store) UpdateApp(ctx context.Context, a App) (App, error) {
 	_, err := s.db.ExecContext(ctx, `UPDATE apps SET domain = ?, port = ?, health_path = ?, updated_at = ? WHERE id = ?`,
 		a.Domain, a.Port, a.HealthPath, s.now().Unix(), a.ID)
@@ -292,7 +282,7 @@ func (s *Store) SetCurrentDeploy(ctx context.Context, appID, deployID int64) err
 
 func registryAAD(appID int64) []byte { return fmt.Appendf(nil, "registry:%d", appID) }
 
-// SetRegistryAuth stores pull credentials for the app; empty user clears them.
+// An empty user clears the credentials.
 func (s *Store) SetRegistryAuth(ctx context.Context, appID int64, user, pass string) error {
 	if user == "" {
 		_, err := s.db.ExecContext(ctx, `UPDATE apps SET registry_user = '', registry_pass = NULL, updated_at = ? WHERE id = ?`, s.now().Unix(), appID)
@@ -303,7 +293,7 @@ func (s *Store) SetRegistryAuth(ctx context.Context, appID int64, user, pass str
 	return err
 }
 
-// RegistryAuth returns decrypted pull credentials ("" user = none configured).
+// An empty user means no credentials are configured.
 func (s *Store) RegistryAuth(ctx context.Context, appID int64) (user, pass string, err error) {
 	var blob []byte
 	err = s.db.QueryRowContext(ctx, `SELECT registry_user, registry_pass FROM apps WHERE id = ?`, appID).Scan(&user, &blob)
@@ -314,11 +304,8 @@ func (s *Store) RegistryAuth(ctx context.Context, appID int64) (user, pass strin
 	return user, string(p), err
 }
 
-// ---------------------------------------------------------------- env vars
-
 func envAAD(appID int64, key string) []byte { return fmt.Appendf(nil, "env:%d:%s", appID, key) }
 
-// ReplaceEnv atomically replaces the app's env vars with vars.
 func (s *Store) ReplaceEnv(ctx context.Context, appID int64, vars map[string]string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -340,7 +327,6 @@ func (s *Store) ReplaceEnv(ctx context.Context, appID int64, vars map[string]str
 	return tx.Commit()
 }
 
-// Env returns the app's decrypted env vars.
 func (s *Store) Env(ctx context.Context, appID int64) (map[string]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM env_vars WHERE app_id = ?`, appID)
 	if err != nil {
@@ -362,8 +348,6 @@ func (s *Store) Env(ctx context.Context, appID int64) (map[string]string, error)
 	}
 	return out, rows.Err()
 }
-
-// ---------------------------------------------------------------- tokens
 
 type Token struct {
 	ID         int64      `json:"id"`
@@ -412,8 +396,7 @@ func (s *Store) ListTokens(ctx context.Context, appID int64) ([]Token, error) {
 	return out, rows.Err()
 }
 
-// RevokeToken revokes a token, scoped to its app so one app's token id
-// cannot be revoked through another app's URL.
+// Scoped to appID so a token id cannot be revoked through another app's URL.
 func (s *Store) RevokeToken(ctx context.Context, appID, tokenID int64) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE tokens SET revoked_at = ? WHERE id = ? AND app_id = ? AND revoked_at IS NULL`, s.now().Unix(), tokenID, appID)
 	if err != nil {
@@ -425,7 +408,7 @@ func (s *Store) RevokeToken(ctx context.Context, appID, tokenID int64) error {
 	return nil
 }
 
-// TokenByHash returns the live (non-revoked) token with this hash and marks it used.
+// Revoked tokens never match. A match stamps last_used_at.
 func (s *Store) TokenByHash(ctx context.Context, hash string) (Token, error) {
 	var t Token
 	err := s.db.QueryRowContext(ctx, `SELECT id, app_id, name FROM tokens WHERE token_hash = ? AND revoked_at IS NULL`, hash).Scan(&t.ID, &t.AppID, &t.Name)
@@ -438,8 +421,6 @@ func (s *Store) TokenByHash(ctx context.Context, hash string) (Token, error) {
 	_, err = s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = ? WHERE id = ?`, s.now().Unix(), t.ID)
 	return t, err
 }
-
-// ---------------------------------------------------------------- deploys
 
 type DeployStatus string
 
@@ -485,13 +466,11 @@ func (s *Store) CreateDeploy(ctx context.Context, d Deploy) (Deploy, error) {
 	return d, nil
 }
 
-// SetDeployContainer records the container started for a deploy.
 func (s *Store) SetDeployContainer(ctx context.Context, id int64, containerID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE deploys SET container_id = ? WHERE id = ?`, containerID, id)
 	return err
 }
 
-// FinishDeploy records the terminal state of a deploy.
 func (s *Store) FinishDeploy(ctx context.Context, id int64, status DeployStatus, errMsg, log string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE deploys SET status = ?, error = ?, log = ?, finished_at = ? WHERE id = ?`,
 		status, errMsg, log, s.now().Unix(), id)
@@ -555,7 +534,6 @@ func (s *Store) ListDeploys(ctx context.Context, appID int64, limit int) ([]Depl
 	return out, rows.Err()
 }
 
-// MarkInterruptedDeploys fails deploys left "running" by a daemon crash/restart.
 func (s *Store) MarkInterruptedDeploys(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE deploys SET status = ?, error = 'interrupted: daemon restarted during deploy', finished_at = ? WHERE status = ?`,
 		StatusFailed, s.now().Unix(), StatusRunning)

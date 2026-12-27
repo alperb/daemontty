@@ -29,3 +29,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0011](./0011-docker-client.md) | Docker via moby client | Accepted |
 | [0012](./0012-deploy-pipeline.md) | Deploy pipeline | Accepted |
 | [0013](./0013-registry-credentials.md) | Registry credentials per app | Proposed |
+| [0014](./0014-comment-policy.md) | Comments only carry missing context | Accepted |

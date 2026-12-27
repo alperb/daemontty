@@ -1,6 +1,5 @@
-// Package config loads daemon settings from flags, falling back to
-// DTY_* environment variables (which the systemd unit sets through an
-// EnvironmentFile). No config-file format dependency is needed.
+// Package config reads flags with DTY_* env fallbacks so systemd's
+// EnvironmentFile can configure the daemon (ADR 0005).
 package config
 
 import (
@@ -14,22 +13,14 @@ import (
 )
 
 type Config struct {
-	// DataDir holds the SQLite database and the encryption key.
 	DataDir string
-	// Listen is where the daemon's HTTP server binds. Keep it on loopback:
-	// Caddy terminates TLS on AdminDomain and proxies here.
-	Listen string
-	// AdminDomain is the public hostname for the web tty and the deploy API.
-	AdminDomain string
-	// CaddyAdmin is Caddy's admin API endpoint.
-	CaddyAdmin string
-	// CaddyListen is the address Caddy's HTTPS server listens on.
-	CaddyListen string
-	// ACMEEmail is passed to Let's Encrypt (optional, recommended).
-	ACMEEmail string
-	// DockerHost overrides the Docker socket (empty = DOCKER_HOST or default).
-	DockerHost string
-	// DeployTimeoutSec bounds a single deploy (pull + start + switch).
+	// Keep on loopback: Caddy terminates TLS for AdminDomain and proxies here.
+	Listen           string
+	AdminDomain      string
+	CaddyAdmin       string
+	CaddyListen      string
+	ACMEEmail        string
+	DockerHost       string
 	DeployTimeoutSec int
 }
 
@@ -52,7 +43,6 @@ func envInt(key string, def int) int {
 	return def
 }
 
-// Register binds the config fields to fs with env-var defaults.
 func Register(fs *flag.FlagSet) *Config {
 	c := &Config{}
 	fs.StringVar(&c.DataDir, "data-dir", env("DATA_DIR", "/var/lib/daemontty"), "state directory (database, encryption key) [DTY_DATA_DIR]")
@@ -66,7 +56,6 @@ func Register(fs *flag.FlagSet) *Config {
 	return c
 }
 
-// ValidateServe checks the settings needed to run the daemon.
 func (c Config) ValidateServe() error {
 	if c.AdminDomain == "" {
 		return errors.New("admin domain is required (--admin-domain or DTY_ADMIN_DOMAIN)")

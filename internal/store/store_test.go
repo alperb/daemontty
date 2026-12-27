@@ -67,7 +67,6 @@ func TestEnvEncryptedAtRest(t *testing.T) {
 	if err != nil || len(got) != 2 || got["DATABASE_URL"] != want["DATABASE_URL"] || got["EMPTY"] != "" {
 		t.Fatalf("env = %v, %v", got, err)
 	}
-	// Raw column must not contain the plaintext.
 	var raw []byte
 	if err := s.db.QueryRow(`SELECT value FROM env_vars WHERE key = 'DATABASE_URL'`).Scan(&raw); err != nil {
 		t.Fatal(err)
@@ -75,7 +74,6 @@ func TestEnvEncryptedAtRest(t *testing.T) {
 	if bytes.Contains(raw, []byte("hunter2")) {
 		t.Fatal("env value stored in plaintext")
 	}
-	// Replace drops keys not in the new set.
 	if err := s.ReplaceEnv(ctx, a.ID, map[string]string{"ONLY": "1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +111,6 @@ func TestTokens(t *testing.T) {
 	if err != nil || got.AppID != a.ID {
 		t.Fatalf("lookup: %+v %v", got, err)
 	}
-	// Revoking through another app's scope must not work.
 	if err := s.RevokeToken(ctx, b.ID, tok.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-app revoke: %v", err)
 	}
