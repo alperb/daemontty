@@ -57,7 +57,7 @@ func TestValidateServe(t *testing.T) {
 		return Config{
 			DomainAdmin: "deploy.example.com", PathDockerSocket: DEFAULT_PATH_DOCKER_SOCKET,
 			DurationDeployTimeout: DEFAULT_DURATION_DEPLOY, DurationHealthTimeout: DEFAULT_DURATION_HEALTH_TIMEOUT,
-			DurationHealthInterval: DEFAULT_DURATION_HEALTH_INTERVAL,
+			DurationHealthInterval: DEFAULT_DURATION_HEALTH_INTERVAL, CountImagesKept: DEFAULT_COUNT_IMAGES_KEPT,
 		}
 	}
 	if err := valid().ValidateServe(); err != nil {
@@ -70,6 +70,7 @@ func TestValidateServe(t *testing.T) {
 		"zero health interval":      func(c *Config) { c.DurationHealthInterval = 0 },
 		"health timeout < interval": func(c *Config) { c.DurationHealthTimeout = c.DurationHealthInterval / 2 },
 		"health timeout >= deploy":  func(c *Config) { c.DurationHealthTimeout = c.DurationDeployTimeout },
+		"no images kept":            func(c *Config) { c.CountImagesKept = 0 },
 	}
 	for name, breakIt := range breakers {
 		c := valid()

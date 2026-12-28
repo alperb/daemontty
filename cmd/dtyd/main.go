@@ -128,6 +128,16 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 		Timeout: cfg.DurationDeployTimeout, Log: log,
 		AdminDomain: cfg.DomainAdmin, AdminUpstream: cfg.HostListen,
 		Health: health.NewHTTP(), HealthTimeout: cfg.DurationHealthTimeout, HealthInterval: cfg.DurationHealthInterval,
+		CountImagesKept: cfg.CountImagesKept,
+	}
+	// Before serving, so no deploy can be in flight while orphans are swept.
+	if n, err := d.SweepOrphans(ctx); err != nil {
+		log.Warn("sweep orphaned containers", "err", err)
+	} else if n > 0 {
+		log.Info("swept orphaned containers", "removed", n)
+	}
+	if _, err := d.PruneImages(ctx); err != nil {
+		log.Warn("prune images", "err", err)
 	}
 	go d.ReconcileLoop(ctx, DURATION_RECONCILE)
 	go pruneSessions(ctx, st, log)
