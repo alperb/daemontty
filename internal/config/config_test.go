@@ -53,18 +53,29 @@ func TestMalformedEnvDurationIsAnError(t *testing.T) {
 }
 
 func TestValidateServe(t *testing.T) {
-	ok := Config{DomainAdmin: "deploy.example.com", PathDockerSocket: DEFAULT_PATH_DOCKER_SOCKET, DurationDeployTimeout: DEFAULT_DURATION_DEPLOY}
-	if err := ok.ValidateServe(); err != nil {
+	valid := func() Config {
+		return Config{
+			DomainAdmin: "deploy.example.com", PathDockerSocket: DEFAULT_PATH_DOCKER_SOCKET,
+			DurationDeployTimeout: DEFAULT_DURATION_DEPLOY, DurationHealthTimeout: DEFAULT_DURATION_HEALTH_TIMEOUT,
+			DurationHealthInterval: DEFAULT_DURATION_HEALTH_INTERVAL,
+		}
+	}
+	if err := valid().ValidateServe(); err != nil {
 		t.Fatal(err)
 	}
-	bad := []Config{
-		{PathDockerSocket: DEFAULT_PATH_DOCKER_SOCKET, DurationDeployTimeout: DEFAULT_DURATION_DEPLOY},
-		{DomainAdmin: "deploy.example.com", PathDockerSocket: "docker.sock", DurationDeployTimeout: DEFAULT_DURATION_DEPLOY},
-		{DomainAdmin: "deploy.example.com", PathDockerSocket: DEFAULT_PATH_DOCKER_SOCKET, DurationDeployTimeout: time.Second},
+	breakers := map[string]func(*Config){
+		"no domain":                 func(c *Config) { c.DomainAdmin = "" },
+		"relative socket":           func(c *Config) { c.PathDockerSocket = "docker.sock" },
+		"short deploy timeout":      func(c *Config) { c.DurationDeployTimeout = time.Second },
+		"zero health interval":      func(c *Config) { c.DurationHealthInterval = 0 },
+		"health timeout < interval": func(c *Config) { c.DurationHealthTimeout = c.DurationHealthInterval / 2 },
+		"health timeout >= deploy":  func(c *Config) { c.DurationHealthTimeout = c.DurationDeployTimeout },
 	}
-	for i, c := range bad {
+	for name, breakIt := range breakers {
+		c := valid()
+		breakIt(&c)
 		if c.ValidateServe() == nil {
-			t.Errorf("case %d accepted", i)
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }

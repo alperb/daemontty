@@ -21,6 +21,7 @@ import (
 	"github.com/alperb/daemontty/internal/caddy"
 	"github.com/alperb/daemontty/internal/config"
 	"github.com/alperb/daemontty/internal/deploy"
+	"github.com/alperb/daemontty/internal/health"
 	"github.com/alperb/daemontty/internal/runtime"
 	"github.com/alperb/daemontty/internal/secrets"
 	"github.com/alperb/daemontty/internal/store"
@@ -30,8 +31,6 @@ var version = "dev"
 
 const (
 	PERMISSION_DIR_DATA    = 0o700
-	DURATION_STARTUP_GRACE = 2 * time.Second
-	DURATION_STARTUP_POLL  = 250 * time.Millisecond
 	DURATION_RECONCILE     = 30 * time.Second
 	DURATION_SESSION_PRUNE = time.Hour
 	// Deploy requests block until the deploy ends; this leaves time to write the response.
@@ -128,7 +127,7 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 		Caddy:   caddy.Options{Listen: cfg.HostCaddyListen, ACMEEmail: cfg.EmailACME},
 		Timeout: cfg.DurationDeployTimeout, Log: log,
 		AdminDomain: cfg.DomainAdmin, AdminUpstream: cfg.HostListen,
-		StartupGrace: DURATION_STARTUP_GRACE, PollInterval: DURATION_STARTUP_POLL,
+		Health: health.NewHTTP(), HealthTimeout: cfg.DurationHealthTimeout, HealthInterval: cfg.DurationHealthInterval,
 	}
 	go d.ReconcileLoop(ctx, DURATION_RECONCILE)
 	go pruneSessions(ctx, st, log)

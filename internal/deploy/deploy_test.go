@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/alperb/daemontty/internal/caddy"
+	"github.com/alperb/daemontty/internal/health"
 	"github.com/alperb/daemontty/internal/runtime"
 	"github.com/alperb/daemontty/internal/secrets"
 	"github.com/alperb/daemontty/internal/store"
@@ -158,12 +159,44 @@ func (p *fakeProxy) routesTo(host string) string {
 	return ""
 }
 
+// fakeProber answers from a script: each probe pops the next result; once the
+// script runs out it keeps returning the last one.
+type fakeProber struct {
+	mu      sync.Mutex
+	script  []error
+	targets []health.Target
+}
+
+func (p *fakeProber) Probe(_ context.Context, t health.Target) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.targets = append(p.targets, t)
+	if len(p.script) == 0 {
+		return "ok", nil
+	}
+	err := p.script[0]
+	if len(p.script) > 1 {
+		p.script = p.script[1:]
+	}
+	if err != nil {
+		return "", err
+	}
+	return "ok", nil
+}
+
+func (p *fakeProber) set(script ...error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.script, p.targets = script, nil
+}
+
 type env struct {
-	d     *Deployer
-	st    *store.Store
-	rt    *fakeRT
-	proxy *fakeProxy
-	app   store.App
+	d      *Deployer
+	st     *store.Store
+	rt     *fakeRT
+	proxy  *fakeProxy
+	health *fakeProber
+	app    store.App
 }
 
 func setup(t *testing.T) *env {
@@ -178,14 +211,14 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, proxy := newFakeRT(), &fakeProxy{}
+	rt, proxy, prober := newFakeRT(), &fakeProxy{}, &fakeProber{}
 	d := &Deployer{
 		Store: st, RT: rt, Proxy: proxy, Caddy: caddy.Options{Listen: ":443"},
 		Timeout: 10 * time.Second, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		AdminDomain: "deploy.example.com", AdminUpstream: "127.0.0.1:8080",
-		StartupGrace: 20 * time.Millisecond, PollInterval: 5 * time.Millisecond,
+		Health: prober, HealthTimeout: 200 * time.Millisecond, HealthInterval: time.Millisecond,
 	}
-	return &env{d: d, st: st, rt: rt, proxy: proxy, app: app}
+	return &env{d: d, st: st, rt: rt, proxy: proxy, health: prober, app: app}
 }
 
 func (e *env) deploy(t *testing.T, image string, override map[string]string) store.Deploy {
@@ -415,6 +448,64 @@ func TestPortChangeKeepsRouteUntilNextDeploy(t *testing.T) {
 	}
 	if got := e.proxy.routesTo("web.example.com"); got != "127.0.0.1:40001" {
 		t.Fatalf("route after port change = %q", got)
+	}
+}
+
+func TestHealthCheckGatesTraffic(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	app, _ := e.st.AppByID(ctx, e.app.ID)
+	app.HealthPath = "/healthz"
+	e.st.UpdateApp(ctx, app)
+
+	e.health.set(errors.New("GET /healthz: connection refused"), errors.New("GET /healthz returned 503"), nil)
+	d1 := e.deploy(t, "img:1", nil)
+	if d1.Status != store.StatusSucceeded {
+		t.Fatalf("d1 = %+v", d1)
+	}
+	if !strings.Contains(d1.Log, "not healthy yet: GET /healthz: connection refused") || !strings.Contains(d1.Log, "returned 503") || !strings.Contains(d1.Log, "healthy: ok") {
+		t.Fatalf("log:\n%s", d1.Log)
+	}
+	got := e.health.targets[len(e.health.targets)-1]
+	if got.Host != HOST_UPSTREAM || got.Port != 40001 || got.Path != "/healthz" || got.Domain != "web.example.com" {
+		t.Fatalf("probe target = %+v", got)
+	}
+
+	e.health.set(errors.New("GET /healthz returned 500"))
+	loads := e.proxy.loads
+	d2 := e.deploy(t, "img:unhealthy", nil)
+	if d2.Status != store.StatusFailed || !strings.Contains(d2.Error, "health check failed") || !strings.Contains(d2.Error, "returned 500") {
+		t.Fatalf("d2 = %+v", d2)
+	}
+	if *e.current(t) != d1.ID || e.proxy.loads != loads {
+		t.Fatal("traffic switched to an unhealthy container")
+	}
+	if _, ok := e.rt.containers[d2.ContainerID]; ok {
+		t.Fatal("unhealthy container not removed")
+	}
+	if strings.Count(d2.Log, "not healthy yet") != 1 {
+		t.Fatalf("repeated identical errors should be logged once:\n%s", d2.Log)
+	}
+}
+
+func TestHealthNeedsConsecutivePasses(t *testing.T) {
+	e := setup(t)
+	flap := errors.New("flapping")
+	e.health.set(nil, nil, flap, nil, nil, flap, nil, nil, nil)
+	d := e.deploy(t, "img:1", nil)
+	if d.Status != store.StatusSucceeded {
+		t.Fatalf("%+v", d)
+	}
+	if n := len(e.health.targets); n != 9 {
+		t.Fatalf("expected success only on the 3rd pass in a row (probe 9), took %d probes", n)
+	}
+}
+
+func TestNoHealthPathUsesTCP(t *testing.T) {
+	e := setup(t)
+	e.deploy(t, "img:1", nil)
+	if got := e.health.targets[0]; got.Path != "" {
+		t.Fatalf("expected a TCP probe, got %+v", got)
 	}
 }
 
