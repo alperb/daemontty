@@ -47,4 +47,9 @@ type Runtime interface {
 	// Removing a missing container is not an error.
 	Remove(ctx context.Context, id string) error
 	Restart(ctx context.Context, id string) error
+	// Every container carrying LabelManaged, stopped ones included.
+	ListManaged(ctx context.Context) ([]Container, error)
+	// Removing a missing image is not an error; ErrImageInUse when a
+	// container still uses it (never forced).
+	RemoveImage(ctx context.Context, id string) error
 }
