@@ -74,8 +74,9 @@ func Build(routes []Route, opt Options) ([]byte, error) {
 			"automation": obj{
 				"policies": []obj{{
 					"issuers": []obj{
+						// Caddy's zerossl issuer takes an API key, not an email, and
+						// rejects the whole config if given one; Let's Encrypt only.
 						{"module": "acme", "email": opt.ACMEEmail},
-						{"module": "zerossl", "email": opt.ACMEEmail},
 					},
 				}},
 			},
