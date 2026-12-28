@@ -79,6 +79,17 @@ func TestDockerLifecycle(t *testing.T) {
 	if resp.StatusCode != 200 || len(body) == 0 {
 		t.Fatalf("GET: %d %s", resp.StatusCode, body)
 	}
+	lines, err := d.Logs(ctx, id, 100, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged []LogLine
+	for l := range lines {
+		logged = append(logged, l)
+	}
+	if len(logged) == 0 || logged[0].Stream == "" {
+		t.Fatalf("logs: %+v", logged)
+	}
 	if err := d.Restart(ctx, id); err != nil {
 		t.Fatal(err)
 	}

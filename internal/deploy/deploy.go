@@ -63,6 +63,9 @@ type Deployer struct {
 	// exclusively, so an image is never removed between those two steps.
 	imageMu sync.RWMutex
 	wg      sync.WaitGroup
+
+	liveMu sync.Mutex
+	live   map[int64]*logBuf
 }
 
 // Callers must validate Image and Env; Run passes them to Docker as-is.
@@ -113,13 +116,16 @@ func (d *Deployer) Start(ctx context.Context, app store.App, req Request) (store
 	if err != nil {
 		return store.Deploy{}, nil, err
 	}
+	// Registered before the goroutine starts, so a client that follows the
+	// log right after a 202 never misses the first lines.
+	log := d.registerLive(dep.ID)
 	done := make(chan store.Deploy, 1)
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
 		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.Timeout)
 		defer cancel()
-		done <- d.run(runCtx, app.ID, dep)
+		done <- d.run(runCtx, app.ID, dep, log)
 	}()
 	return dep, done, nil
 }
@@ -157,27 +163,6 @@ func (d *Deployer) StartRollback(ctx context.Context, app store.App, targetID *i
 	req.Image, req.ImageID, req.RollbackOf = target.Image, target.ImageID, &target.ID
 	req.Env, req.EnvSnapshot = target.EnvOverride, target.EnvSnapshot
 	return d.Start(ctx, app, req)
-}
-
-type logBuf struct {
-	mu sync.Mutex
-	sb strings.Builder
-}
-
-func (l *logBuf) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.sb.Write(p)
-}
-
-func (l *logBuf) printf(format string, args ...any) {
-	fmt.Fprintf(l, time.Now().UTC().Format(FORMAT_LOG_TIME)+" "+format+"\n", args...)
-}
-
-func (l *logBuf) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.sb.String()
 }
 
 func containerName(app string, deployID int64) string {
@@ -231,8 +216,7 @@ func (d *Deployer) resolveEnv(ctx context.Context, app store.App, dep store.Depl
 	return env, nil
 }
 
-func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store.Deploy {
-	log := &logBuf{}
+func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy, log *logBuf) store.Deploy {
 	var newID string
 	fail := func(err error) store.Deploy {
 		log.printf("deploy failed: %v", err)
@@ -383,6 +367,7 @@ func shortImageID(id string) string {
 }
 
 func (d *Deployer) finish(dep store.Deploy, status store.DeployStatus, errMsg string, log *logBuf) store.Deploy {
+	defer d.unregisterLive(dep.ID, log)
 	ctx, cancel := context.WithTimeout(context.Background(), DURATION_RECORD_RESULT)
 	defer cancel()
 	if err := d.Store.FinishDeploy(ctx, dep.ID, status, errMsg, log.String()); err != nil {

@@ -39,6 +39,14 @@ func (f *fakeRT) Pull(context.Context, string, *runtime.RegistryAuth, io.Writer)
 
 func (f *fakeRT) ListManaged(context.Context) ([]runtime.Container, error) { return nil, nil }
 
+func (f *fakeRT) Logs(_ context.Context, id string, tail int, follow bool) (<-chan runtime.LogLine, error) {
+	ch := make(chan runtime.LogLine, 2)
+	ch <- runtime.LogLine{Stream: runtime.STREAM_STDOUT, Text: "listening on :80 (" + id + ")"}
+	ch <- runtime.LogLine{Stream: runtime.STREAM_STDERR, Text: "warning: tail=" + fmt.Sprint(tail)}
+	close(ch)
+	return ch, nil
+}
+
 func (f *fakeRT) RemoveImage(context.Context, string) error { return nil }
 
 func (f *fakeRT) ImageID(_ context.Context, image string) (string, error) {

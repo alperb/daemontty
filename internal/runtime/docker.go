@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -9,8 +10,10 @@ import (
 	"io"
 	"net/netip"
 	"strconv"
+	"sync"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/api/types/registry"
@@ -34,7 +37,15 @@ var (
 	ErrImageInUse    = errors.New("image is used by a container")
 )
 
-const STATE_RUNNING = "running"
+const (
+	STATE_RUNNING = "running"
+
+	STREAM_STDOUT = "stdout"
+	STREAM_STDERR = "stderr"
+
+	SIZE_LOG_LINE_MAXIMUM = 256 << 10
+	COUNT_LOG_BUFFER      = 256
+)
 
 type Docker struct {
 	cli *client.Client
@@ -200,6 +211,49 @@ func (d *Docker) RemoveImage(ctx context.Context, id string) error {
 		return ErrImageInUse
 	}
 	return err
+}
+
+func (d *Docker) Logs(ctx context.Context, id string, tail int, follow bool) (<-chan LogLine, error) {
+	r, err := d.cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{
+		ShowStdout: true, ShowStderr: true, Follow: follow, Tail: strconv.Itoa(tail),
+	})
+	if cerrdefs.IsNotFound(err) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan LogLine, COUNT_LOG_BUFFER)
+	stdoutR, stdoutW := io.Pipe()
+	stderrR, stderrW := io.Pipe()
+	var wg sync.WaitGroup
+	scan := func(stream string, src io.Reader) {
+		defer wg.Done()
+		sc := bufio.NewScanner(src)
+		sc.Buffer(make([]byte, 0, bufio.MaxScanTokenSize), SIZE_LOG_LINE_MAXIMUM)
+		for sc.Scan() {
+			select {
+			case out <- LogLine{Stream: stream, Text: sc.Text()}:
+			case <-ctx.Done():
+				return
+			}
+		}
+		io.Copy(io.Discard, src)
+	}
+	wg.Add(2)
+	go scan(STREAM_STDOUT, stdoutR)
+	go scan(STREAM_STDERR, stderrR)
+	go func() {
+		// Containers are created without a TTY, so Docker multiplexes
+		// stdout and stderr into one framed stream.
+		_, err := stdcopy.StdCopy(stdoutW, stderrW, r)
+		r.Close()
+		stdoutW.CloseWithError(err)
+		stderrW.CloseWithError(err)
+		wg.Wait()
+		close(out)
+	}()
+	return out, nil
 }
 
 func (d *Docker) Restart(ctx context.Context, id string) error {

@@ -36,6 +36,11 @@ type Container struct {
 	Labels   map[string]string
 }
 
+type LogLine struct {
+	Stream string // STREAM_STDOUT or STREAM_STDERR
+	Text   string
+}
+
 type Runtime interface {
 	Pull(ctx context.Context, image string, auth *RegistryAuth, log io.Writer) error
 	// Accepts a reference or an ID; returns ErrImageNotFound if the image is
@@ -52,4 +57,6 @@ type Runtime interface {
 	// Removing a missing image is not an error; ErrImageInUse when a
 	// container still uses it (never forced).
 	RemoveImage(ctx context.Context, id string) error
+	// The channel closes when the logs end, or when ctx is done while following.
+	Logs(ctx context.Context, id string, tail int, follow bool) (<-chan LogLine, error)
 }
