@@ -48,6 +48,7 @@ func (s *Server) checkAdmin(c fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusForbidden, "cross-origin request refused")
 		}
 	}
+	c.Locals(KEY_LOCAL_ADMIN, true)
 	return nil
 }
 
@@ -92,6 +93,12 @@ func (s *Server) tokenOrAdmin(c fiber.Ctx) error {
 	app, err := s.Store.AppByName(c.Context(), c.Params("name"))
 	if errors.Is(err, store.ErrNotFound) || (err == nil && app.ID != tok.AppID) {
 		s.Log.Warn("deploy token used for another app", "token", tok.ID, "path", c.Path())
+		c.Locals(KEY_LOCAL_TOKEN, tok)
+		var target *store.App
+		if err == nil {
+			target = &app
+		}
+		s.audit(c, ACTION_TOKEN_REJECTED, OUTCOME_DENIED, target, "", map[string]any{"requested_app": c.Params("name"), "path": c.Path()})
 		return errBadToken
 	}
 	if err != nil {

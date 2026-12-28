@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/alperb/daemontty/internal/deploy"
@@ -75,6 +77,7 @@ func (s *Server) deploy(c fiber.Ctx) error {
 		return err
 	}
 	s.Log.Info("deploy started", "app", a.Name, "deploy", dep.ID, "image", image, "trigger", req.Trigger)
+	s.audit(c, ACTION_DEPLOY_START, OUTCOME_OK, &a, id(dep.ID), map[string]any{"image": image, "env_override_keys": slices.Sorted(maps.Keys(body.Env))})
 	return respondDeploy(c, a, dep, done)
 }
 
@@ -101,6 +104,7 @@ func (s *Server) rollback(c fiber.Ctx) error {
 		return err
 	}
 	s.Log.Info("rollback started", "app", a.Name, "deploy", dep.ID, "rollback_of", *dep.RollbackOf, "trigger", req.Trigger)
+	s.audit(c, ACTION_ROLLBACK_START, OUTCOME_OK, &a, id(dep.ID), map[string]any{"rollback_of": *dep.RollbackOf, "image": dep.Image})
 	return respondDeploy(c, a, dep, done)
 }
 
