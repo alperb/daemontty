@@ -41,6 +41,9 @@ jobs:
             echo "files need gofmt:"; echo "$unformatted"; exit 1
           fi
 
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
       - name: go vet
         run: go vet -tags integration ./...
 
