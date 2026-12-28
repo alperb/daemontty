@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
 
 	"github.com/alperb/daemontty/internal/api"
@@ -37,38 +37,40 @@ const (
 	// Deploy requests block until the deploy ends; this leaves time to write the response.
 	DURATION_WRITE_MARGIN = time.Minute
 	EXIT_ERROR            = 1
-	EXIT_USAGE            = 2
 )
 
-const usage = `dtyd: the DaemonTTY server
-
-Usage:
-  dtyd serve [flags]          run the daemon (see 'dtyd serve -h')
-  dtyd set-password [flags]   set the admin password (prompts, or reads one line from stdin)
-  dtyd version
-`
+func newCommand() *cli.Command {
+	return &cli.Command{
+		Name:            "dtyd",
+		Usage:           "the DaemonTTY server",
+		Version:         version,
+		HideHelpCommand: true,
+		// Returning errors to main instead of letting urfave/cli call os.Exit
+		// keeps exit codes in one place.
+		ExitErrHandler: func(context.Context, *cli.Command, error) {},
+		Commands: []*cli.Command{
+			{
+				Name:   "serve",
+				Usage:  "run the daemon",
+				Flags:  config.ServeFlags(),
+				Action: serve,
+			},
+			{
+				Name:   "set-password",
+				Usage:  "set the admin password (prompts on a terminal, otherwise reads one line from stdin)",
+				Flags:  []cli.Flag{config.FlagPathDataDir()},
+				Action: setPassword,
+			},
+		},
+	}
+}
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(EXIT_USAGE)
-	}
-	var err error
-	switch os.Args[1] {
-	case "serve":
-		err = serve(os.Args[2:])
-	case "set-password":
-		err = setPassword(os.Args[2:])
-	case "version", "--version":
-		fmt.Println(version)
-	case "help", "-h", "--help":
-		fmt.Print(usage)
-	default:
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(EXIT_USAGE)
-	}
-	if err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := newCommand().Run(ctx, os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, "dtyd:", err)
+		stop()
 		os.Exit(EXIT_ERROR)
 	}
 }
@@ -88,10 +90,8 @@ func openStore(cfg *config.Config) (*store.Store, error) {
 	return store.Open(cfg.PathDatabase(), box)
 }
 
-func serve(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	cfg := config.Register(fs)
-	fs.Parse(args)
+func serve(ctx context.Context, cmd *cli.Command) error {
+	cfg := config.FromCommand(cmd)
 	if err := cfg.ValidateServe(); err != nil {
 		return err
 	}
@@ -102,8 +102,6 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	// Refusing to start beats serving a login page nobody can pass, and there
 	// is deliberately no web-based first-run setup (ADR 0022).
@@ -188,10 +186,8 @@ func readPassword() (string, error) {
 	return string(a), nil
 }
 
-func setPassword(args []string) error {
-	fs := flag.NewFlagSet("set-password", flag.ExitOnError)
-	cfg := config.Register(fs)
-	fs.Parse(args)
+func setPassword(ctx context.Context, cmd *cli.Command) error {
+	cfg := &config.Config{PathDataDir: cmd.String(config.FLAG_PATH_DATA_DIR)}
 	pw, err := readPassword()
 	if err != nil {
 		return err
@@ -205,7 +201,7 @@ func setPassword(args []string) error {
 		return err
 	}
 	defer st.Close()
-	if err := st.SetAdminPassword(context.Background(), hash); err != nil {
+	if err := st.SetAdminPassword(ctx, hash); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "admin password set; existing sessions were logged out")

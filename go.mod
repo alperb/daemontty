@@ -8,6 +8,7 @@ require (
 	github.com/gofiber/fiber/v3 v3.8.0
 	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.4
+	github.com/urfave/cli/v3 v3.17.1
 	golang.org/x/crypto v0.62.0
 	golang.org/x/term v0.49.0
 	modernc.org/sqlite v1.64.0

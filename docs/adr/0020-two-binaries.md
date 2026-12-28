@@ -1,6 +1,6 @@
 # 0020. Two binaries: `dtyd` on the server, `dty` for CI and laptops
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by 0023)
 - **Date:** 2026-12-28
 
 ## Context

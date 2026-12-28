@@ -18,8 +18,8 @@ Terminal-first deploy target for CI: the pipeline builds the image, DaemonTTY de
 
 ## Layout
 
-- `cmd/dtyd`: server binary (`serve`, `set-password`).
-- `cmd/dty`: CI/laptop client, stdlib only (`deploy`).
+- `cmd/dtyd`: server binary (`serve`, `set-password`), built on urfave/cli.
+- `cmd/dty`: CI/laptop client (`deploy`), built on urfave/cli. Exit codes 0, 1 and 2 only.
 - `internal/api`: Fiber HTTP server, auth and handlers.
 - `internal/deploy`: deploy pipeline and Caddy reconcile loop.
 - `internal/runtime`: container interface plus the Docker implementation.

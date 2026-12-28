@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,54 +23,96 @@ func TestCheckServer(t *testing.T) {
 	}
 }
 
-func runDeploy(t *testing.T, status int, resp string, extra ...string) (int, string, string, map[string]any, *http.Request) {
+type result struct {
+	code   int
+	stdout string
+	stderr string
+	body   map[string]any
+	req    *http.Request
+}
+
+func runDeploy(t *testing.T, status int, resp string, extra ...string) result {
 	t.Helper()
-	var gotBody map[string]any
-	var gotReq *http.Request
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotReq = r
-		json.NewDecoder(r.Body).Decode(&gotBody)
+	var r result
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.req = req
+		json.NewDecoder(req.Body).Decode(&r.body)
 		w.WriteHeader(status)
 		w.Write([]byte(resp))
 	}))
 	defer srv.Close()
-	t.Setenv("DTY_TOKEN", "dty_secret")
+	t.Setenv(NAME_ENV_TOKEN, "dty_secret")
 	var out, errOut bytes.Buffer
-	args := append([]string{"--server", srv.URL, "--app", "web", "--image", "nginx:1"}, extra...)
-	code := deploy(args, &out, &errOut)
-	return code, out.String(), errOut.String(), gotBody, gotReq
+	args := append([]string{"dty", "deploy", "--server", srv.URL, "--app", "web", "--image", "nginx:1"}, extra...)
+	r.code = run(context.Background(), args, &out, &errOut)
+	r.stdout, r.stderr = out.String(), errOut.String()
+	return r
 }
 
 func TestDeploySuccess(t *testing.T) {
-	code, out, _, body, req := runDeploy(t, 200, `{"deploy":{"id":7,"status":"succeeded","log":"12:00:00 pulling\n"}}`, "--env", "A=1", "--env", "B=x=y")
-	if code != EXIT_DEPLOYED || !strings.Contains(out, "pulling") {
-		t.Fatalf("code=%d out=%q", code, out)
+	r := runDeploy(t, 200, `{"deploy":{"id":7,"status":"succeeded","log":"12:00:00 pulling\n"}}`,
+		"--env", "A=1", "--env", "B=x=y", "--env", "C=a,b")
+	if r.code != EXIT_DEPLOYED || !strings.Contains(r.stdout, "pulling") {
+		t.Fatalf("code=%d out=%q err=%q", r.code, r.stdout, r.stderr)
 	}
-	if req.URL.Path != "/api/apps/web/deploy" || req.Header.Get("Authorization") != "Bearer dty_secret" || req.URL.RawQuery != "" {
-		t.Fatalf("request: %s %v", req.URL, req.Header)
+	if r.req.URL.Path != "/api/apps/web/deploy" || r.req.Header.Get("Authorization") != "Bearer dty_secret" || r.req.URL.RawQuery != "" {
+		t.Fatalf("request: %s %v", r.req.URL, r.req.Header)
 	}
-	env := body["env"].(map[string]any)
-	if body["image"] != "nginx:1" || env["A"] != "1" || env["B"] != "x=y" {
-		t.Fatalf("body: %v", body)
+	env := r.body["env"].(map[string]any)
+	if r.body["image"] != "nginx:1" || env["A"] != "1" || env["B"] != "x=y" || env["C"] != "a,b" {
+		t.Fatalf("body: %v", r.body)
 	}
 }
 
 func TestDeployExitCodes(t *testing.T) {
-	if code, _, errOut, _, _ := runDeploy(t, 422, `{"deploy":{"id":8,"status":"failed"},"error":"pull failed"}`); code != EXIT_DEPLOY_FAILED || !strings.Contains(errOut, "pull failed") {
-		t.Fatalf("failed deploy: %d %q", code, errOut)
+	if r := runDeploy(t, 422, `{"deploy":{"id":8,"status":"failed"},"error":"pull failed"}`); r.code != EXIT_DEPLOY_FAILED || !strings.Contains(r.stderr, "pull failed") {
+		t.Fatalf("failed deploy: %d %q", r.code, r.stderr)
 	}
-	if code, _, _, _, _ := runDeploy(t, 401, `{"error":"invalid deploy token for this app"}`); code != EXIT_USAGE {
-		t.Fatalf("auth error: %d", code)
+	if r := runDeploy(t, 401, `{"error":"invalid deploy token for this app"}`); r.code != EXIT_USAGE {
+		t.Fatalf("auth error: %d", r.code)
 	}
-	if code, _, _, _, req := runDeploy(t, 202, `{"deploy":{"id":9,"status":"running"},"status_url":"/api/apps/web/deploys/9"}`, "--no-wait"); code != EXIT_DEPLOYED || req.URL.RawQuery != "wait=false" {
-		t.Fatalf("no-wait: %d", code)
+	if r := runDeploy(t, 202, `{"deploy":{"id":9,"status":"running"},"status_url":"/api/apps/web/deploys/9"}`, "--no-wait"); r.code != EXIT_DEPLOYED || r.req.URL.RawQuery != "wait=false" {
+		t.Fatalf("no-wait: %d", r.code)
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	cases := map[string][]string{
+		"missing image":   {"dty", "deploy", "--server", "https://x.example.com", "--app", "a"},
+		"bad env":         {"dty", "deploy", "--server", "https://x.example.com", "--app", "a", "--image", "i", "--env", "NOEQUALS"},
+		"http server":     {"dty", "deploy", "--server", "http://x.example.com", "--app", "a", "--image", "i"},
+		"unknown command": {"dty", "nope"},
+	}
+	t.Setenv(NAME_ENV_TOKEN, "dty_secret")
+	for name, args := range cases {
+		var out, errOut bytes.Buffer
+		if code := run(context.Background(), args, &out, &errOut); code != EXIT_USAGE {
+			t.Errorf("%s: code=%d err=%q", name, code, errOut.String())
+		}
 	}
 }
 
 func TestDeployRequiresToken(t *testing.T) {
-	t.Setenv("DTY_TOKEN", "")
+	t.Setenv(NAME_ENV_TOKEN, "")
 	var out, errOut bytes.Buffer
-	if code := deploy([]string{"--server", "https://x.example.com", "--app", "a", "--image", "i"}, &out, &errOut); code != EXIT_USAGE || !strings.Contains(errOut.String(), "DTY_TOKEN") {
+	code := run(context.Background(), []string{"dty", "deploy", "--server", "https://x.example.com", "--app", "a", "--image", "i"}, &out, &errOut)
+	if code != EXIT_USAGE || !strings.Contains(errOut.String(), NAME_ENV_TOKEN) {
 		t.Fatalf("%d %q", code, errOut.String())
+	}
+}
+
+func TestEnvVarsSatisfyRequiredFlags(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		gotPath = req.URL.Path
+		w.Write([]byte(`{"deploy":{"id":1,"status":"succeeded"}}`))
+	}))
+	defer srv.Close()
+	t.Setenv(NAME_ENV_TOKEN, "dty_secret")
+	t.Setenv(NAME_ENV_SERVER, srv.URL)
+	t.Setenv(NAME_ENV_APP, "from-env")
+	var out, errOut bytes.Buffer
+	if code := run(context.Background(), []string{"dty", "deploy", "--image", "nginx:1"}, &out, &errOut); code != EXIT_DEPLOYED || gotPath != "/api/apps/from-env/deploy" {
+		t.Fatalf("code=%d path=%q err=%q", code, gotPath, errOut.String())
 	}
 }

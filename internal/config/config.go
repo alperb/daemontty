@@ -1,14 +1,14 @@
-// Package config reads flags with DTY_* env fallbacks so systemd's
-// EnvironmentFile can configure the daemon (ADRs 0005, 0016).
+// Package config defines dtyd's flags, each with a DTY_* env source so systemd's
+// EnvironmentFile can configure the daemon (ADRs 0005, 0016, 0023).
 package config
 
 import (
 	"errors"
-	"flag"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/urfave/cli/v3"
 
 	"github.com/alperb/daemontty/internal/validate"
 )
@@ -18,6 +18,15 @@ const (
 
 	NAME_FILE_DATABASE = "daemontty.db"
 	NAME_FILE_KEY      = "secret.key"
+
+	FLAG_PATH_DATA_DIR           = "path-data-dir"
+	FLAG_HOST_LISTEN             = "host-listen"
+	FLAG_DOMAIN_ADMIN            = "domain-admin"
+	FLAG_URL_CADDY_ADMIN         = "url-caddy-admin"
+	FLAG_HOST_CADDY_LISTEN       = "host-caddy-listen"
+	FLAG_EMAIL_ACME              = "email-acme"
+	FLAG_PATH_DOCKER_SOCKET      = "path-docker-socket"
+	FLAG_DURATION_DEPLOY_TIMEOUT = "duration-deploy-timeout"
 
 	DEFAULT_PATH_DATA_DIR      = "/var/lib/daemontty"
 	DEFAULT_HOST_LISTEN        = "127.0.0.1:8080"
@@ -43,48 +52,61 @@ type Config struct {
 func (c Config) PathDatabase() string { return filepath.Join(c.PathDataDir, NAME_FILE_DATABASE) }
 func (c Config) PathKey() string      { return filepath.Join(c.PathDataDir, NAME_FILE_KEY) }
 
-func env(name, def string) string {
-	if v, ok := os.LookupEnv(PREFIX_ENV + name); ok {
-		return v
-	}
-	return def
-}
-
-func envDuration(name string, def time.Duration) time.Duration {
-	if v, ok := os.LookupEnv(PREFIX_ENV + name); ok {
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
+// "path-data-dir" -> DTY_PATH_DATA_DIR, so a flag and its env var can't drift apart.
+func envName(flag string) string {
+	b := []byte(flag)
+	for i, c := range b {
+		switch {
+		case c == '-':
+			b[i] = '_'
+		case c >= 'a' && c <= 'z':
+			b[i] = c - 'a' + 'A'
 		}
 	}
-	return def
+	return PREFIX_ENV + string(b)
 }
 
-func help(text, name string) string { return fmt.Sprintf("%s [%s%s]", text, PREFIX_ENV, name) }
+func stringFlag(name, value, usage string) *cli.StringFlag {
+	return &cli.StringFlag{Name: name, Value: value, Usage: usage, Sources: cli.EnvVars(envName(name))}
+}
 
-func Register(fs *flag.FlagSet) *Config {
-	c := &Config{}
-	fs.StringVar(&c.PathDataDir, "path-data-dir", env("PATH_DATA_DIR", DEFAULT_PATH_DATA_DIR),
-		help("directory holding the database and encryption key", "PATH_DATA_DIR"))
-	fs.StringVar(&c.HostListen, "host-listen", env("HOST_LISTEN", DEFAULT_HOST_LISTEN),
-		help("host:port the dtyd HTTP server binds; keep on loopback behind Caddy", "HOST_LISTEN"))
-	fs.StringVar(&c.DomainAdmin, "domain-admin", env("DOMAIN_ADMIN", ""),
-		help("public domain for the web tty and deploy API, e.g. deploy.example.com", "DOMAIN_ADMIN"))
-	fs.StringVar(&c.URLCaddyAdmin, "url-caddy-admin", env("URL_CADDY_ADMIN", DEFAULT_URL_CADDY_ADMIN),
-		help("URL of Caddy's admin API", "URL_CADDY_ADMIN"))
-	fs.StringVar(&c.HostCaddyListen, "host-caddy-listen", env("HOST_CADDY_LISTEN", DEFAULT_HOST_CADDY_LISTEN),
-		help("host:port Caddy's HTTPS server listens on", "HOST_CADDY_LISTEN"))
-	fs.StringVar(&c.EmailACME, "email-acme", env("EMAIL_ACME", ""),
-		help("email for the Let's Encrypt account (optional)", "EMAIL_ACME"))
-	fs.StringVar(&c.PathDockerSocket, "path-docker-socket", env("PATH_DOCKER_SOCKET", DEFAULT_PATH_DOCKER_SOCKET),
-		help("path of the Docker engine's unix socket", "PATH_DOCKER_SOCKET"))
-	fs.DurationVar(&c.DurationDeployTimeout, "duration-deploy-timeout", envDuration("DURATION_DEPLOY_TIMEOUT", DEFAULT_DURATION_DEPLOY),
-		help("maximum duration of one deploy, e.g. 10m", "DURATION_DEPLOY_TIMEOUT"))
-	return c
+func FlagPathDataDir() cli.Flag {
+	return stringFlag(FLAG_PATH_DATA_DIR, DEFAULT_PATH_DATA_DIR, "directory holding the database and encryption key")
+}
+
+func ServeFlags() []cli.Flag {
+	return []cli.Flag{
+		FlagPathDataDir(),
+		stringFlag(FLAG_HOST_LISTEN, DEFAULT_HOST_LISTEN, "host:port the dtyd HTTP server binds; keep on loopback behind Caddy"),
+		stringFlag(FLAG_DOMAIN_ADMIN, "", "public domain for the web tty and deploy API, e.g. deploy.example.com"),
+		stringFlag(FLAG_URL_CADDY_ADMIN, DEFAULT_URL_CADDY_ADMIN, "URL of Caddy's admin API"),
+		stringFlag(FLAG_HOST_CADDY_LISTEN, DEFAULT_HOST_CADDY_LISTEN, "host:port Caddy's HTTPS server listens on"),
+		stringFlag(FLAG_EMAIL_ACME, "", "email for the Let's Encrypt account (optional)"),
+		stringFlag(FLAG_PATH_DOCKER_SOCKET, DEFAULT_PATH_DOCKER_SOCKET, "path of the Docker engine's unix socket"),
+		&cli.DurationFlag{
+			Name: FLAG_DURATION_DEPLOY_TIMEOUT, Value: DEFAULT_DURATION_DEPLOY,
+			Usage:   "maximum duration of one deploy, e.g. 10m",
+			Sources: cli.EnvVars(envName(FLAG_DURATION_DEPLOY_TIMEOUT)),
+		},
+	}
+}
+
+func FromCommand(cmd *cli.Command) *Config {
+	return &Config{
+		PathDataDir:           cmd.String(FLAG_PATH_DATA_DIR),
+		HostListen:            cmd.String(FLAG_HOST_LISTEN),
+		DomainAdmin:           cmd.String(FLAG_DOMAIN_ADMIN),
+		URLCaddyAdmin:         cmd.String(FLAG_URL_CADDY_ADMIN),
+		HostCaddyListen:       cmd.String(FLAG_HOST_CADDY_LISTEN),
+		EmailACME:             cmd.String(FLAG_EMAIL_ACME),
+		PathDockerSocket:      cmd.String(FLAG_PATH_DOCKER_SOCKET),
+		DurationDeployTimeout: cmd.Duration(FLAG_DURATION_DEPLOY_TIMEOUT),
+	}
 }
 
 func (c Config) ValidateServe() error {
 	if c.DomainAdmin == "" {
-		return fmt.Errorf("admin domain is required (--domain-admin or %sDOMAIN_ADMIN)", PREFIX_ENV)
+		return fmt.Errorf("admin domain is required (--%s or %s)", FLAG_DOMAIN_ADMIN, envName(FLAG_DOMAIN_ADMIN))
 	}
 	if err := validate.Domain(c.DomainAdmin); err != nil {
 		return err
