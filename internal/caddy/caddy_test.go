@@ -48,6 +48,9 @@ func TestBuildDeterministicAndShaped(t *testing.T) {
 		srv.Routes[0].Handle[0].Upstreams[0].Dial != "127.0.0.1:8080" || srv.Listen[0] != ":443" {
 		t.Fatalf("unexpected config: %s", c1)
 	}
+	if strings.Contains(string(cfg.Apps.TLS), "zerossl") {
+		t.Fatalf("zerossl issuer with an email is rejected by Caddy: %s", cfg.Apps.TLS)
+	}
 	if !strings.Contains(string(cfg.Apps.TLS), "ops@example.com") {
 		t.Fatal("ACME email missing")
 	}
