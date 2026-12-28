@@ -41,7 +41,7 @@ const (
 func newCommand() *cli.Command {
 	return &cli.Command{
 		Name:            "dtyd",
-		Usage:           "the DaemonTTY server",
+		Usage:           "the daemontty server",
 		Version:         version,
 		HideHelpCommand: true,
 		// Returning errors to main instead of letting urfave/cli call os.Exit

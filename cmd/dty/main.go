@@ -44,7 +44,7 @@ const (
 func newCommand(stdout, stderr io.Writer) *cli.Command {
 	return &cli.Command{
 		Name:            "dty",
-		Usage:           "the DaemonTTY client",
+		Usage:           "the daemontty client",
 		Version:         version,
 		HideHelpCommand: true,
 		Writer:          stdout,
@@ -83,7 +83,7 @@ const DESCRIPTION_CONTRACT = "The deploy token is read from " + NAME_ENV_TOKEN +
 
 func commonFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{Name: FLAG_SERVER, Usage: "DaemonTTY URL, e.g. https://deploy.example.com", Sources: cli.EnvVars(NAME_ENV_SERVER), Required: true},
+		&cli.StringFlag{Name: FLAG_SERVER, Usage: "daemontty URL, e.g. https://deploy.example.com", Sources: cli.EnvVars(NAME_ENV_SERVER), Required: true},
 		&cli.StringFlag{Name: FLAG_APP, Usage: "app name", Sources: cli.EnvVars(NAME_ENV_APP), Required: true},
 		&cli.BoolFlag{Name: FLAG_NO_WAIT, Usage: "return once queued instead of waiting for the result"},
 		&cli.DurationFlag{Name: FLAG_TIMEOUT, Value: DURATION_WAIT_DEFAULT, Usage: "give up waiting after this long"},

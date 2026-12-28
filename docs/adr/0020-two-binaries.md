@@ -5,7 +5,7 @@
 
 ## Context
 
-The original brief listed "No CLI" as a v1 non-goal: CI would call the deploy API with `curl`. The maintainer decided instead that DaemonTTY ships two binaries, one for the server and one for clients (laptops, GitLab/GitHub pipelines). A raw `curl` step can't easily show the deploy log, distinguish "deploy failed, old version still serving" from "couldn't reach the server", or refuse to send a token over plain HTTP.
+The original brief listed "No CLI" as a v1 non-goal: CI would call the deploy API with `curl`. The maintainer decided instead that daemontty ships two binaries, one for the server and one for clients (laptops, GitLab/GitHub pipelines). A raw `curl` step can't easily show the deploy log, distinguish "deploy failed, old version still serving" from "couldn't reach the server", or refuse to send a token over plain HTTP.
 
 ## Decision
 

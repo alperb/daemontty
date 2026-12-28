@@ -1,6 +1,6 @@
 # 0009. "dty" as the short name in identifiers
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by 0029)
 - **Date:** 2026-12-27
 
 ## Context
@@ -9,7 +9,7 @@
 
 ## Decision
 
-Use **`dty`** as the short form of DaemonTTY in machine identifiers:
+Use **`dty`** as the short form of daemontty in machine identifiers:
 
 | Where | Form | Example |
 |---|---|---|
@@ -20,7 +20,7 @@ Use **`dty`** as the short form of DaemonTTY in machine identifiers:
 | Docker labels | `dty.*` | `dty.app=web`, `dty.deploy=42` |
 | Caddy server name | `dty` | `apps.http.servers.dty` |
 
-The full name **DaemonTTY / `daemontty`** stays for the product, the Go module, documentation, systemd unit and filesystem paths (`/var/lib/daemontty`, `/etc/daemontty`), where clarity beats brevity.
+The full name **`daemontty`** stays for the product, the Go module, documentation, systemd unit and filesystem paths (`/var/lib/daemontty`, `/etc/daemontty`), where clarity beats brevity.
 
 ## Alternatives considered
 

@@ -11,7 +11,7 @@ Each app needs `https://<domain>` with automatic TLS, routed to its current cont
 
 - **Caddy runs on the host** (installed by `install.sh` as a system package). It is not run in a container.
 - **Containers publish their app port on `127.0.0.1` with an ephemeral host port** (`HostPort: "0"`). Docker picks a free port, so old and new containers never collide, and nothing is reachable from outside except through Caddy.
-- **DaemonTTY owns Caddy's entire config.** The routing table is computed from the database (each app's current deploy) and live container state (its current host port). It is rendered to Caddy JSON and applied with `POST /load` on Caddy's admin API (`127.0.0.1:2019`). The admin domain is a route like any other, pointing at the daemon's loopback listener.
+- **daemontty owns Caddy's entire config.** The routing table is computed from the database (each app's current deploy) and live container state (its current host port). It is rendered to Caddy JSON and applied with `POST /load` on Caddy's admin API (`127.0.0.1:2019`). The admin domain is a route like any other, pointing at the daemon's loopback listener.
 - One HTTPS server (`apps.http.servers.dty`, listening on `:443`) has one host-matched `reverse_proxy` route per app. Caddy's automatic HTTPS obtains certificates and adds the HTTP→HTTPS redirect. An optional ACME email configures Let's Encrypt, with ZeroSSL as fallback.
 - **A reconcile loop** (every 30 s, and at startup) rebuilds the config and compares it with Caddy's running config (`GET /config/`). If they differ, it reloads. This heals the following cases:
   - Caddy restarted with its default Caddyfile.
@@ -27,7 +27,7 @@ Each app needs `https://<domain>` with automatic TLS, routed to its current cont
 
 ## Consequences
 
-- **Any other Caddy config on the host is overwritten.** DaemonTTY assumes it is the only Caddy user. The README must say this.
+- **Any other Caddy config on the host is overwritten.** daemontty assumes it is the only Caddy user. The README must say this.
 - Caddy's admin API is reachable by any local process. That matches the trust model: local root already controls Docker.
 - There is a window of up to 30 s after a Caddy restart before routes are restored. The installer should run Caddy with `--resume` so it restarts with the last loaded config.
 - The switch is atomic from Caddy's point of view. In-flight requests to the old container finish while it gets 10 s to stop gracefully.

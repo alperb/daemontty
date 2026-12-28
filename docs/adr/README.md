@@ -24,7 +24,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0006](./0006-input-validation.md) | Input validation, never a shell | Accepted |
 | [0007](./0007-git-workflow.md) | Git workflow and rulesets | Accepted |
 | [0008](./0008-pr-size-limit.md) | PR size limit, stacked PRs | Accepted |
-| [0009](./0009-dty-short-name.md) | "dty" short name in identifiers | Accepted |
+| [0009](./0009-dty-short-name.md) | "dty" short name in identifiers | Accepted (amended by 0029) |
 | [0010](./0010-caddy-routing.md) | Caddy routing, loopback ports | Accepted |
 | [0011](./0011-docker-client.md) | Docker via moby client | Accepted |
 | [0012](./0012-deploy-pipeline.md) | Deploy pipeline | Accepted (amended by 0026, 0028) |
@@ -44,3 +44,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0026](./0026-health-check-gate.md) | Health-check gate before switch | Accepted |
 | [0027](./0027-sqlc.md) | sqlc on SQLite, portable to Postgres | Accepted |
 | [0028](./0028-rollback.md) | Rollback: exact image and env | Accepted |
+| [0029](./0029-lowercase-name.md) | Product name is lowercase daemontty | Accepted |

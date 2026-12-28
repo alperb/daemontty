@@ -5,7 +5,7 @@
 
 ## Context
 
-DaemonTTY installs onto a fresh VPS with one command. Whatever we ship has to run there with no runtime, no package manager steps beyond Docker and Caddy, and it has to talk to the Docker Engine API, SQLite, Caddy's admin API, and browsers over WebSocket.
+daemontty installs onto a fresh VPS with one command. Whatever we ship has to run there with no runtime, no package manager steps beyond Docker and Caddy, and it has to talk to the Docker Engine API, SQLite, Caddy's admin API, and browsers over WebSocket.
 
 ## Decision
 
