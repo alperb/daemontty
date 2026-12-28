@@ -28,7 +28,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0010](./0010-caddy-routing.md) | Caddy routing, loopback ports | Accepted |
 | [0011](./0011-docker-client.md) | Docker via moby client | Accepted |
 | [0012](./0012-deploy-pipeline.md) | Deploy pipeline | Accepted |
-| [0013](./0013-registry-credentials.md) | Registry credentials per app | Proposed |
+| [0013](./0013-registry-credentials.md) | Registry credentials per app | Accepted |
 | [0014](./0014-comment-policy.md) | Comments only carry missing context | Accepted |
 | [0015](./0015-migrations.md) | SQL migrations + migrate package | Accepted |
 | [0016](./0016-config-naming.md) | Kind-first config names | Accepted |
@@ -36,7 +36,8 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0018](./0018-ci-required-tests.md) | CI tests gate merges to main | Accepted |
 | [0019](./0019-fiber-http-server.md) | Fiber v3 HTTP server | Accepted |
 | [0020](./0020-two-binaries.md) | Two binaries: dtyd + dty | Accepted (amended by 0023) |
-| [0021](./0021-deploy-api-contract.md) | Deploy API contract | Proposed |
+| [0021](./0021-deploy-api-contract.md) | Deploy API contract | Accepted |
 | [0022](./0022-admin-auth.md) | Admin auth and token scoping | Accepted |
 | [0023](./0023-urfave-cli.md) | urfave/cli for commands and flags | Accepted |
 | [0024](./0024-api-file-per-resource.md) | One file per API resource | Accepted |
+| [0025](./0025-web-shell-default-on.md) | Web shell enabled by default | Accepted |
