@@ -1,6 +1,6 @@
 # 0002. Go, shipped as a single static binary
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by 0032)
 - **Date:** 2026-12-27
 
 ## Context

@@ -17,7 +17,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | # | Title | Status |
 |---|---|---|
 | [0001](./0001-record-decisions.md) | Record decisions as ADRs | Accepted |
-| [0002](./0002-go-single-binary.md) | Go, single static binary | Accepted |
+| [0002](./0002-go-single-binary.md) | Go, single static binary | Accepted (amended by 0032) |
 | [0003](./0003-sqlite-pure-go.md) | SQLite via pure-Go driver | Accepted (amended by 0015, 0027) |
 | [0004](./0004-secrets-at-rest.md) | Secrets at rest | Accepted |
 | [0005](./0005-config-flags-and-env.md) | Config via flags and env | Accepted (amended by 0016, 0023) |
@@ -46,3 +46,5 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0028](./0028-rollback.md) | Rollback: exact image and env | Accepted |
 | [0029](./0029-lowercase-name.md) | Product name is lowercase daemontty | Accepted |
 | [0031](./0031-housekeeping.md) | Orphan sweep and image pruning | Accepted |
+| [0032](./0032-web-dashboard.md) | Web UI is a full admin dashboard | Accepted |
+| [0033](./0033-audit-log.md) | Append-only audit log | Accepted |

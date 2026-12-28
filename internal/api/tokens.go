@@ -50,6 +50,7 @@ func (s *Server) createToken(c fiber.Ctx) error {
 		return err
 	}
 	s.Log.Info("deploy token created", "app", a.Name, "token", tok.ID, "name", tok.Name)
+	s.audit(c, ACTION_TOKEN_CREATE, OUTCOME_OK, &a, id(tok.ID), map[string]any{"name": tok.Name})
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 		"token":  tok,
 		"secret": plain,
@@ -58,16 +59,17 @@ func (s *Server) createToken(c fiber.Ctx) error {
 }
 
 func (s *Server) revokeToken(c fiber.Ctx) error {
-	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	tokenID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
 		return fiber.NewError(fiber.StatusNotFound, "token not found")
 	}
 	a := appOf(c)
-	if err := s.Store.RevokeToken(c.Context(), a.ID, id); errors.Is(err, store.ErrNotFound) {
+	if err := s.Store.RevokeToken(c.Context(), a.ID, tokenID); errors.Is(err, store.ErrNotFound) {
 		return fiber.NewError(fiber.StatusNotFound, "token not found or already revoked")
 	} else if err != nil {
 		return err
 	}
-	s.Log.Info("deploy token revoked", "app", a.Name, "token", id)
+	s.Log.Info("deploy token revoked", "app", a.Name, "token", tokenID)
+	s.audit(c, ACTION_TOKEN_REVOKE, OUTCOME_OK, &a, id(tokenID), nil)
 	return c.SendStatus(fiber.StatusNoContent)
 }

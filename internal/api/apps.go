@@ -74,6 +74,7 @@ func (s *Server) createApp(c fiber.Ctx) error {
 		return conflictOr(err)
 	}
 	s.Log.Info("app created", "app", a.Name, "domain", a.Domain)
+	s.audit(c, ACTION_APP_CREATE, OUTCOME_OK, &a, "", map[string]any{"domain": a.Domain, "port": a.Port, "health_path": a.HealthPath})
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"app": a})
 }
 
@@ -96,6 +97,7 @@ func (s *Server) updateApp(c fiber.Ctx) error {
 		return err
 	}
 	a := appOf(c)
+	before := a
 	oldDomain := a.Domain
 	if body.Domain != nil {
 		a.Domain = *body.Domain
@@ -113,6 +115,7 @@ func (s *Server) updateApp(c fiber.Ctx) error {
 	if err != nil {
 		return conflictOr(err)
 	}
+	s.audit(c, ACTION_APP_UPDATE, OUTCOME_OK, &a, "", settingsDiff(before, a))
 	if a.Domain != oldDomain {
 		if err := s.Deployer.Reconcile(c.Context()); err != nil {
 			return fmt.Errorf("route new domain: %w", err)
@@ -121,12 +124,26 @@ func (s *Server) updateApp(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"app": a, "note": "port and health path apply from the next deploy"})
 }
 
+func settingsDiff(before, after store.App) map[string]any {
+	changed := map[string]any{}
+	note := func(name string, from, to any) {
+		if from != to {
+			changed[name] = map[string]any{"from": from, "to": to}
+		}
+	}
+	note("domain", before.Domain, after.Domain)
+	note("port", before.Port, after.Port)
+	note("health_path", before.HealthPath, after.HealthPath)
+	return changed
+}
+
 func (s *Server) deleteApp(c fiber.Ctx) error {
 	a := appOf(c)
 	if err := s.Deployer.DeleteApp(c.Context(), a); err != nil {
 		return err
 	}
 	s.Log.Info("app deleted", "app", a.Name)
+	s.audit(c, ACTION_APP_DELETE, OUTCOME_OK, &a, "", nil)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -139,5 +156,6 @@ func (s *Server) restart(c fiber.Ctx) error {
 		return err
 	}
 	s.Log.Info("app restarted", "app", a.Name)
+	s.audit(c, ACTION_APP_RESTART, OUTCOME_OK, &a, "", nil)
 	return c.SendStatus(fiber.StatusNoContent)
 }

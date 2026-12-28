@@ -68,6 +68,7 @@ func (s *Server) App() *fiber.App {
 	app.Delete("/api/apps/:name/tokens/:id", admin, s.loadApp, s.revokeToken)
 	app.Get("/api/apps/:name/deploys", admin, s.loadApp, s.listDeploys)
 	app.Post("/api/apps/:name/restart", admin, s.loadApp, s.restart)
+	app.Get("/api/audit", admin, s.listAudit)
 
 	app.Post("/api/apps/:name/deploy", s.tokenOrAdmin, s.deploy)
 	app.Post("/api/apps/:name/rollback", s.tokenOrAdmin, s.rollback)

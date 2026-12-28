@@ -29,6 +29,29 @@ func validateEnv(env map[string]string) error {
 	return nil
 }
 
+// Key names only: values are secrets and never reach the audit log.
+func envDiff(old, updated map[string]string) map[string]any {
+	added, removed, changed := []string{}, []string{}, []string{}
+	for k, v := range updated {
+		prev, ok := old[k]
+		switch {
+		case !ok:
+			added = append(added, k)
+		case prev != v:
+			changed = append(changed, k)
+		}
+	}
+	for k := range old {
+		if _, ok := updated[k]; !ok {
+			removed = append(removed, k)
+		}
+	}
+	slices.Sort(added)
+	slices.Sort(removed)
+	slices.Sort(changed)
+	return map[string]any{"added": added, "removed": removed, "changed": changed}
+}
+
 func (s *Server) putEnv(c fiber.Ctx) error {
 	var body struct {
 		Env map[string]string `json:"env"`
@@ -39,8 +62,14 @@ func (s *Server) putEnv(c fiber.Ctx) error {
 	if err := validateEnv(body.Env); err != nil {
 		return err
 	}
-	if err := s.Store.ReplaceEnv(c.Context(), appOf(c).ID, body.Env); err != nil {
+	a := appOf(c)
+	old, err := s.Store.Env(c.Context(), a.ID)
+	if err != nil {
 		return err
 	}
+	if err := s.Store.ReplaceEnv(c.Context(), a.ID, body.Env); err != nil {
+		return err
+	}
+	s.audit(c, ACTION_ENV_REPLACE, OUTCOME_OK, &a, "", envDiff(old, body.Env))
 	return c.JSON(fiber.Map{"env_keys": slices.Sorted(maps.Keys(body.Env)), "note": "applies from the next deploy"})
 }

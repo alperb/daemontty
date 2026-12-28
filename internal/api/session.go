@@ -32,6 +32,7 @@ func (s *Server) login(c fiber.Ctx) error {
 	if hash == "" || !secrets.CheckPassword(hash, body.Password) {
 		s.limiter.fail(ip)
 		s.Log.Warn("failed admin login", "ip", ip)
+		s.audit(c, ACTION_LOGIN, OUTCOME_FAILED, nil, "", map[string]any{"reason": "wrong password"})
 		return fiber.NewError(fiber.StatusUnauthorized, "wrong password")
 	}
 	plain, h := secrets.NewToken("")
@@ -43,11 +44,17 @@ func (s *Server) login(c fiber.Ctx) error {
 		MaxAge: int(DURATION_SESSION.Seconds()), Secure: true, HTTPOnly: true, SameSite: fiber.CookieSameSiteStrictMode,
 	})
 	s.Log.Info("admin login", "ip", ip)
+	c.Locals(KEY_LOCAL_ADMIN, true)
+	s.audit(c, ACTION_LOGIN, OUTCOME_OK, nil, "", nil)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
 func (s *Server) logout(c fiber.Ctx) error {
 	if v := c.Cookies(NAME_COOKIE_SESSION); v != "" {
+		if ok, _ := s.Store.ValidSession(c.Context(), secrets.HashToken(v)); ok {
+			c.Locals(KEY_LOCAL_ADMIN, true)
+			s.audit(c, ACTION_LOGOUT, OUTCOME_OK, nil, "", nil)
+		}
 		if err := s.Store.DeleteSession(c.Context(), secrets.HashToken(v)); err != nil {
 			return err
 		}

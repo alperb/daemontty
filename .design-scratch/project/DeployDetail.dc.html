@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Deploy detail, api #57</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{opacity:.85}
+.c{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap}
+.c::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.live{background:var(--okb);color:var(--okt)}.dep{background:var(--dpb);color:var(--dpt)}.fail{background:var(--fab);color:var(--fat)}.stop{background:var(--stb);color:var(--stt)}
+.m{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:13px}
+kbd{font:500 12px 'JetBrains Mono',ui-monospace,monospace;padding:1px 5px;border:1px solid currentColor;border-radius:4px;opacity:.7}
+.btn{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:8px;border:1px solid var(--ln);background:var(--bg);color:var(--ink);font-family:inherit;font-weight:600;font-size:14px;text-decoration:none;cursor:pointer;white-space:nowrap}
+:focus-visible{outline:2px solid var(--br);outline-offset:2px}
+.log{margin:0;background:#07110c;color:#cfe3d8;font:13px/1.75 'JetBrains Mono',ui-monospace,monospace;padding:18px 20px;border-radius:12px;overflow-x:auto;white-space:pre}
+.log i{font-style:normal;color:#6f8a7c}.log b{font-weight:500;color:#5ff0b0}.log u{text-decoration:none;color:#9db8ff}.log s{text-decoration:none;color:#ff9b90}
+.kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px 12px;font-size:14px;margin:0}.kv dt{color:var(--mu)}.kv dd{margin:0;overflow-wrap:anywhere}
+</style>
+</helmet>
+<div style="{{vars}};background:var(--bg);color:var(--ink);font-family:'Schibsted Grotesk',system-ui,sans-serif;font-size:15px;line-height:1.45;display:flex;flex-wrap:wrap;min-height:100vh">
+<nav aria-label="Main" style="flex:1 1 232px;max-width:100%;background:var(--sb);color:var(--sbi);padding:20px 14px;display:flex;flex-direction:column;gap:20px;box-sizing:border-box">
+<a href="Main.dc.html" style="display:flex;align-items:center;gap:10px;padding:4px 8px;text-decoration:none"><span style="width:11px;height:22px;background:var(--br);display:block"></span><span style="font-weight:800;font-size:23px;letter-spacing:-0.02em">daemontty</span></a>
+<div style="padding:10px 12px;border:1px solid var(--sba);border-radius:8px;font-size:13px;line-height:1.4"><div style="font-weight:600">vps-fra-1</div><div style="color:var(--sbm)">dtyd 0.4.0 · admin.example.com</div></div>
+<ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px">
+<sc-for list="{{nav}}" as="n" hint-placeholder-count="7"><li><a href="{{n.href}}" style="{{n.st}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{n.d}}"></path></svg><span style="flex:1">{{n.label}}</span><kbd>{{n.k}}</kbd></a></li></sc-for>
+</ul>
+<div style="margin-top:auto;padding:10px;border-top:1px solid var(--sba);font-size:14px;color:var(--sbm)">admin · <a href="Login.dc.html">Sign out</a></div>
+</nav>
+<main style="flex:999 1 560px;min-width:0;padding:20px clamp(16px,3vw,40px) 48px;display:flex;flex-direction:column;gap:24px;box-sizing:border-box">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-size:14px;color:var(--mu)"><span><a href="Main.dc.html">Apps</a> / <a href="AppDetail.dc.html">api</a> / Deploys / <span style="color:var(--ink)">#57</span></span><span style="color:var(--pki);background:var(--pk);padding:4px 10px;border-radius:6px;font-size:13px">Sample data</span></div>
+<header style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between">
+<div><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h1 style="margin:0;font-size:46px;line-height:1.05;font-weight:800;letter-spacing:-0.025em">Deploy #57</h1><span class="c dep">Health gate · 2 of 3 passes</span></div>
+<p style="margin:8px 0 0;color:var(--mu);font-size:16px">api · v2.13.4 → v2.14.0 · started 12:41:02 · 21 s elapsed of 600 s deploy timeout · #56 is serving until the switch</p></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn">Copy log</button><a class="btn" href="Logs.dc.html">Container logs</a><a class="btn" href="AppDetail.dc.html">All deploys</a></div>
+</header>
+<ol aria-label="Pipeline steps" style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px">
+<li style="padding:10px 12px;border-radius:8px;background:var(--okb);color:var(--okt)"><div style="font-weight:700">Queue</div><div class="m">0.0 s</div></li>
+<li style="padding:10px 12px;border-radius:8px;background:var(--okb);color:var(--okt)"><div style="font-weight:700">Pull</div><div class="m">14.2 s</div></li>
+<li style="padding:10px 12px;border-radius:8px;background:var(--okb);color:var(--okt)"><div style="font-weight:700">Start container</div><div class="m">1.1 s</div></li>
+<li style="padding:10px 12px;border-radius:8px;background:var(--dpt);color:var(--bg)"><div style="font-weight:700">Health gate</div><div class="m">5.6 s · 2/3</div></li>
+<li style="padding:10px 12px;border-radius:8px;border:1px dashed var(--ln);color:var(--mu)"><div style="font-weight:700">Switch Caddy</div><div class="m">waiting</div></li>
+<li style="padding:10px 12px;border-radius:8px;border:1px dashed var(--ln);color:var(--mu)"><div style="font-weight:700">Retire #56</div><div class="m">waiting</div></li>
+</ol>
+<div style="display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start">
+<section aria-labelledby="h-log" style="flex:999 1 560px;min-width:0">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px;flex-wrap:wrap"><h2 id="h-log" style="margin:0;font-size:20px">Deploy log</h2><span style="display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mu)"><span style="width:8px;height:8px;border-radius:50%;background:var(--dpt)"></span>Streaming · follows tail · <kbd>f</kbd> toggles</span></div>
+<pre class="log"><i>12:41:02.118</i>  queued: no other deploy of api running
+<i>12:41:02.120</i>  pull ghcr.io/acme/api:v2.14.0 (registry user ci-bot)
+<i>12:41:16.344</i>  <b>pulled</b> image ID <u>sha256:e41f2b07c9aa5d13</u>…
+<i>12:41:16.351</i>  env: 17 stored keys + 1 per-deploy override (values never logged)
+<i>12:41:17.402</i>  started dty-api-57 (5c88d01e7a2b) on 127.0.0.1:41922 → 8080
+<i>12:41:17.403</i>  health check: GET /health, Host api.example.com, 3 in a row, give up after 60 s
+<i>12:41:18.410</i>  <s>probe failed: dial 127.0.0.1:41922: connection refused</s>
+<i>12:41:21.433</i>  <b>pass 1/3</b>  GET /health → 200 (18 ms)
+<i>12:41:22.440</i>  <b>pass 2/3</b>  GET /health → 200 (9 ms)
+<i>12:41:23.---</i>  ▍ waiting for probe
+<i>  next  </i>  switch Caddy route api.example.com → 127.0.0.1:41922
+<i>  next  </i>  retire dty-api-56: stop with 10 s grace, remove; image kept for rollback</pre>
+<p style="margin:10px 0 0;font-size:14px;color:var(--mu)">If the gate fails, dty-api-57 is removed and traffic never moves: #56 keeps serving and this deploy is marked failed.</p>
+</section>
+<aside style="flex:1 1 340px;min-width:0;display:flex;flex-direction:column;gap:18px">
+<section aria-labelledby="h-tr" style="border:1px solid var(--ln);border-radius:12px;padding:18px 20px">
+<h2 id="h-tr" style="margin:0 0 12px;font-size:19px">Triggered by</h2>
+<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px"><span style="width:38px;height:38px;border-radius:8px;background:var(--dpb);color:var(--dpt);display:grid;place-items:center;font-weight:800">CI</span><div><div style="font-weight:700">Deploy token gitlab-ci</div><div class="m" style="color:var(--mu)">dty_…a91f · scoped to api</div></div></div>
+<dl class="kv"><dt>Request</dt><dd class="m">POST /api/apps/api/deploy</dd><dt>Mode</dt><dd>Waits for the result (CI job may disconnect safely)</dd><dt>Client IP</dt><dd class="m">198.51.100.23</dd><dt>Token last used</dt><dd>now · previous use 2 d ago</dd></dl>
+</section>
+<section aria-labelledby="h-diff" style="border:1px solid var(--ln);border-radius:12px;padding:18px 20px">
+<h2 id="h-diff" style="margin:0 0 12px;font-size:19px">Changes since #56</h2>
+<div style="font-size:13px;color:var(--mu);margin-bottom:4px">Image</div>
+<div class="m" style="background:var(--fab);color:var(--fat);padding:4px 8px;border-radius:6px">− api:v2.13.4 · sha256:3b7a90c1de44</div>
+<div class="m" style="background:var(--okb);color:var(--okt);padding:4px 8px;border-radius:6px;margin-top:4px">+ api:v2.14.0 · sha256:e41f2b07c9aa</div>
+<div style="font-size:13px;color:var(--mu);margin:14px 0 4px">Env keys (names only, values stay encrypted)</div>
+<ul style="list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:14px">
+<li><span class="m" style="color:var(--okt);font-weight:600">+ REDIS_URL</span> <span style="color:var(--mu)">override, this deploy only</span></li>
+<li><span class="m" style="color:var(--dpt);font-weight:600">~ LOG_LEVEL</span> <span style="color:var(--mu)">value changed</span></li>
+<li><span class="m" style="color:var(--fat);font-weight:600">− LEGACY_AUTH_URL</span> <span style="color:var(--mu)">removed from app env</span></li>
+</ul>
+<p style="margin:14px 0 0;font-size:13px;color:var(--mu)">Env snapshot: 18 keys, encrypted. Rolling back to #57 later restores it exactly.</p>
+</section>
+</aside>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P={light:{bg:'#ffffff',pa:'#f4f6f5',ln:'#e2e7e4',ink:'#0b0f0d',mu:'#56615b',sb:'#0b0f0d',sbi:'#eef4f0',sbm:'#9aa9a1',sba:'#1f2a24',br:'#00a86b',bri:'#00754a',pk:'#ffd6e0',pki:'#6e1c35',okb:'#dff4ea',okt:'#00663f',dpb:'#e3eafc',dpt:'#1d44b0',fab:'#fde4e1',fat:'#ad231c',stb:'#edf0ee',stt:'#4b534f'},
+      dark:{bg:'#04140d',pa:'#0a1d15',ln:'#18342a',ink:'#e6f1eb',mu:'#93aa9e',sb:'#020b07',sbi:'#e6f1eb',sbm:'#86a092',sba:'#12301f',br:'#2fd497',bri:'#4fe0a8',pk:'#3b1d28',pki:'#ffc4d3',okb:'#0e3626',okt:'#6ff0b9',dpb:'#14224a',dpt:'#a9c0ff',fab:'#3d1512',fat:'#ff9b90',stb:'#18251f',stt:'#b1bcb6'}};
+    const c=P[this.props.theme==='dark'?'dark':'light'];
+    const N=[['Overview','Main','M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z','g o'],['Apps','AppDetail','M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4','g a'],['Deploys','DeployDetail','M12 3v12M7 10l5 5 5-5M5 20h14','g d'],['Logs','Logs','M5 5h14M5 10h14M5 15h9M5 20h6','g l'],['Web shell','WebShell','M4 5h16v14H4zM8 10l3 2-3 2M13 15h4','g s'],['Audit log','AuditLog','M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4','g u'],['Settings','SystemSettings','M12 9a3 3 0 100 6 3 3 0 000-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2',',']];
+    const active='DeployDetail';
+    const nav=N.map(([label,f,d,k])=>({label,d,k,href:f+'.dc.html',st:'display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:6px;text-decoration:none;font-size:15px;'+(f===active?'background:var(--sba);color:var(--sbi);font-weight:600':'color:var(--sbm)')}));
+    return { vars:Object.entries(c).map(([k,v])=>'--'+k+':'+v).join(';'), nav };
+  }
+}
+</script>
+</body>
+</html>

@@ -14,6 +14,7 @@ Terminal-first deploy target for CI: the pipeline builds the image, daemontty de
 - No magic numbers. Every meaningful literal is a named constant in `SCREAMING_SNAKE_CASE`, measure first: `LENGTH_PASSWORD_MINIMUM`, `DURATION_BUSY_TIMEOUT`.
 - Config names are kind first (`PathDataDir`, `HostListen`, `DomainAdmin`, `URLCaddyAdmin`), and the flag and `DTY_*` env var match.
 - Schema changes go in a new `migrations/NNNN_name.sql` file. Never edit a migration that is on `main`.
+- Every mutating API route records an audit event (`s.audit`, ADR 0033). Never put secret values in an event; use key names only.
 - Use stdlib-first Go and justify every new dependency.
 - Stay inside the MVP scope. Non-goals include building from source, managed DBs, previews, multi-server, teams/RBAC, and compose import.
 

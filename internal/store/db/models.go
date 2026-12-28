@@ -27,6 +27,21 @@ type App struct {
 	UpdatedAt       int64
 }
 
+type AuditEvent struct {
+	ID         int64
+	CreatedAt  int64
+	ActorKind  string
+	ActorID    sql.NullInt64
+	ActorLabel string
+	ClientIp   string
+	Action     string
+	AppID      sql.NullInt64
+	AppName    string
+	Target     string
+	Outcome    string
+	Detail     string
+}
+
 type Deploy struct {
 	ID          int64
 	AppID       int64
