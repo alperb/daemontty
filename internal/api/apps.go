@@ -30,7 +30,7 @@ func (s *Server) validateSettings(a store.App) error {
 		return badRequest(err)
 	}
 	if a.Domain == s.AdminDomain {
-		return badRequest(errors.New("domain is reserved for the DaemonTTY admin UI"))
+		return badRequest(errors.New("domain is reserved for the daemontty admin UI"))
 	}
 	if err := validate.Port(a.Port); err != nil {
 		return badRequest(err)

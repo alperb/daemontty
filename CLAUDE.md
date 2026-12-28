@@ -1,11 +1,12 @@
-# DaemonTTY — working notes for agents
+# daemontty — working notes for agents
 
-Terminal-first deploy target for CI: the pipeline builds the image, DaemonTTY deploys it to a VPS and gives a live tty. Read the ADRs in `docs/adr/` before changing behaviour.
+Terminal-first deploy target for CI: the pipeline builds the image, daemontty deploys it to a VPS and gives a live tty. Read the ADRs in `docs/adr/` before changing behaviour.
 
 ## Rules (see ADRs 0001, 0007, 0008, 0014–0017)
 
 - Record every decision that is hard to reverse as an ADR in `docs/adr/NNNN-title.md`, and add it to the index table. Accepted ADRs are never rewritten: write a new one that supersedes or amends. Decisions waiting on the maintainer go in as **Proposed**.
 - Branch names: `feature/<feature_name>`.
+- The product name is always `daemontty`, lowercase; never "DaemonTTY" (ADR 0029).
 - Never add an AI `Co-Authored-By` trailer to commits.
 - Commits must be signed.
 - PRs stay at or under 3000 changed lines (additions + deletions, go.sum included). Split larger work into stacked PRs.

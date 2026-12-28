@@ -5,7 +5,7 @@
 
 ## Context
 
-DaemonTTY is a solo, weekends-only project. Decisions get made in a burst and then revisited weeks later with no memory of why. The product also lives or dies by what it refuses to build (see the non-goals in the brief), so the reasoning behind "no" matters as much as the reasoning behind "yes".
+daemontty is a solo, weekends-only project. Decisions get made in a burst and then revisited weeks later with no memory of why. The product also lives or dies by what it refuses to build (see the non-goals in the brief), so the reasoning behind "no" matters as much as the reasoning behind "yes".
 
 ## Decision
 
