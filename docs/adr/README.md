@@ -20,7 +20,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0002](./0002-go-single-binary.md) | Go, single static binary | Accepted |
 | [0003](./0003-sqlite-pure-go.md) | SQLite via pure-Go driver | Accepted (amended by 0015) |
 | [0004](./0004-secrets-at-rest.md) | Secrets at rest | Accepted |
-| [0005](./0005-config-flags-and-env.md) | Config via flags and env | Accepted (amended by 0016) |
+| [0005](./0005-config-flags-and-env.md) | Config via flags and env | Accepted (amended by 0016, 0023) |
 | [0006](./0006-input-validation.md) | Input validation, never a shell | Accepted |
 | [0007](./0007-git-workflow.md) | Git workflow and rulesets | Accepted |
 | [0008](./0008-pr-size-limit.md) | PR size limit, stacked PRs | Accepted |
@@ -34,3 +34,9 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0016](./0016-config-naming.md) | Kind-first config names | Accepted |
 | [0017](./0017-named-constants.md) | Named constants, SCREAMING_SNAKE | Accepted |
 | [0018](./0018-ci-required-tests.md) | CI tests gate merges to main | Accepted |
+| [0019](./0019-fiber-http-server.md) | Fiber v3 HTTP server | Accepted |
+| [0020](./0020-two-binaries.md) | Two binaries: dtyd + dty | Accepted (amended by 0023) |
+| [0021](./0021-deploy-api-contract.md) | Deploy API contract | Proposed |
+| [0022](./0022-admin-auth.md) | Admin auth and token scoping | Accepted |
+| [0023](./0023-urfave-cli.md) | urfave/cli for commands and flags | Accepted |
+| [0024](./0024-api-file-per-resource.md) | One file per API resource | Accepted |

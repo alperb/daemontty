@@ -18,16 +18,24 @@ Terminal-first deploy target for CI: the pipeline builds the image, DaemonTTY de
 
 ## Layout
 
+- `cmd/dtyd`: server binary (`serve`, `set-password`), built on urfave/cli.
+- `cmd/dty`: CI/laptop client (`deploy`), built on urfave/cli. Exit codes 0, 1 and 2 only.
+- `internal/api`: Fiber HTTP server. Routes live in `api.go`, with one file per resource (`apps.go`, `deploys.go`, `tokens.go`, …) and auth in `middleware.go` (ADR 0024).
+- `internal/deploy`: deploy pipeline and Caddy reconcile loop.
+- `internal/runtime`: container interface plus the Docker implementation.
+- `internal/caddy`: Caddy JSON config builder and admin API client.
 - `internal/config`: flags with `DTY_*` env fallbacks.
 - `internal/secrets`: tokens, bcrypt, AES-GCM box.
 - `internal/validate`: input validation.
 - `internal/store`: SQLite queries.
 - `internal/migrate`: migration manager.
 - `migrations/`: numbered SQL files, embedded into the binary.
+- `web/`: embedded UI.
 
 ## Commands
 
 ```sh
-go test ./...
-go vet ./...
+go test -race ./...
+go vet -tags integration ./...
+DTY_PATH_DOCKER_SOCKET=/var/run/docker.sock go test -tags integration ./internal/runtime
 ```
