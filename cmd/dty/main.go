@@ -38,6 +38,7 @@ const (
 	FLAG_ENV     = "env"
 	FLAG_NO_WAIT = "no-wait"
 	FLAG_TIMEOUT = "timeout"
+	FLAG_TO      = "to"
 )
 
 func newCommand(stdout, stderr io.Writer) *cli.Command {
@@ -51,23 +52,41 @@ func newCommand(stdout, stderr io.Writer) *cli.Command {
 		// Returning errors to run() instead of letting urfave/cli call os.Exit
 		// keeps the CI exit-code contract (ADR 0020) in one place.
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
-		Commands: []*cli.Command{{
-			Name:  "deploy",
-			Usage: "deploy an image to an app and print the deploy log",
-			// Env override values may legitimately contain commas.
-			DisableSliceFlagSeparator: true,
-			Description: "The deploy token is read from " + NAME_ENV_TOKEN + " only, never from a flag.\n" +
-				"Exit status: 0 deployed, 1 deploy failed (previous version still serving), 2 usage or connection error.",
-			Flags: []cli.Flag{
-				&cli.StringFlag{Name: FLAG_SERVER, Usage: "DaemonTTY URL, e.g. https://deploy.example.com", Sources: cli.EnvVars(NAME_ENV_SERVER), Required: true},
-				&cli.StringFlag{Name: FLAG_APP, Usage: "app name", Sources: cli.EnvVars(NAME_ENV_APP), Required: true},
-				&cli.StringFlag{Name: FLAG_IMAGE, Usage: "image reference, e.g. registry.gitlab.com/me/app:abc123", Required: true},
-				&cli.StringSliceFlag{Name: FLAG_ENV, Usage: "per-deploy env override KEY=VALUE (repeatable)"},
-				&cli.BoolFlag{Name: FLAG_NO_WAIT, Usage: "return once the deploy is queued instead of waiting for the result"},
-				&cli.DurationFlag{Name: FLAG_TIMEOUT, Value: DURATION_WAIT_DEFAULT, Usage: "give up waiting after this long"},
+		Commands: []*cli.Command{
+			{
+				Name:  "deploy",
+				Usage: "deploy an image to an app and print the deploy log",
+				// Env override values may legitimately contain commas.
+				DisableSliceFlagSeparator: true,
+				Description:               DESCRIPTION_CONTRACT,
+				Flags: append(commonFlags(),
+					&cli.StringFlag{Name: FLAG_IMAGE, Usage: "image reference, e.g. registry.gitlab.com/me/app:abc123", Required: true},
+					&cli.StringSliceFlag{Name: FLAG_ENV, Usage: "per-deploy env override KEY=VALUE (repeatable)"},
+				),
+				Action: deploy,
 			},
-			Action: deploy,
-		}},
+			{
+				Name:        "rollback",
+				Usage:       "put an earlier deploy back: exact image and env (default: whatever was live before the current deploy)",
+				Description: DESCRIPTION_CONTRACT,
+				Flags: append(commonFlags(),
+					&cli.Int64Flag{Name: FLAG_TO, Usage: "deploy id to roll back to (see the deploy history)"},
+				),
+				Action: rollback,
+			},
+		},
+	}
+}
+
+const DESCRIPTION_CONTRACT = "The deploy token is read from " + NAME_ENV_TOKEN + " only, never from a flag.\n" +
+	"Exit status: 0 live, 1 failed (previous version still serving), 2 usage or connection error."
+
+func commonFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{Name: FLAG_SERVER, Usage: "DaemonTTY URL, e.g. https://deploy.example.com", Sources: cli.EnvVars(NAME_ENV_SERVER), Required: true},
+		&cli.StringFlag{Name: FLAG_APP, Usage: "app name", Sources: cli.EnvVars(NAME_ENV_APP), Required: true},
+		&cli.BoolFlag{Name: FLAG_NO_WAIT, Usage: "return once queued instead of waiting for the result"},
+		&cli.DurationFlag{Name: FLAG_TIMEOUT, Value: DURATION_WAIT_DEFAULT, Usage: "give up waiting after this long"},
 	}
 }
 
@@ -118,6 +137,28 @@ func usageError(format string, args ...any) error {
 }
 
 func deploy(ctx context.Context, cmd *cli.Command) error {
+	env, err := parseEnv(cmd.StringSlice(FLAG_ENV))
+	if err != nil {
+		return usageError("%v", err)
+	}
+	image := cmd.String(FLAG_IMAGE)
+	return submit(ctx, cmd, "deploy", map[string]any{"image": image, "env": env},
+		fmt.Sprintf("deploying %s to %s", image, cmd.String(FLAG_APP)))
+}
+
+func rollback(ctx context.Context, cmd *cli.Command) error {
+	var body map[string]any
+	what := "rolling back " + cmd.String(FLAG_APP)
+	if cmd.IsSet(FLAG_TO) {
+		body = map[string]any{"deploy_id": cmd.Int64(FLAG_TO)}
+		what += fmt.Sprintf(" to deploy #%d", cmd.Int64(FLAG_TO))
+	}
+	return submit(ctx, cmd, "rollback", body, what)
+}
+
+// Both commands share the ADR 0021 contract, so one function maps the HTTP
+// outcome to dty's exit codes.
+func submit(ctx context.Context, cmd *cli.Command, action string, body map[string]any, what string) error {
 	stdout, stderr := cmd.Root().Writer, cmd.Root().ErrWriter
 	token := os.Getenv(NAME_ENV_TOKEN)
 	if token == "" {
@@ -127,18 +168,16 @@ func deploy(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return usageError("%v", err)
 	}
-	env, err := parseEnv(cmd.StringSlice(FLAG_ENV))
-	if err != nil {
-		return usageError("%v", err)
-	}
-	app, image := cmd.String(FLAG_APP), cmd.String(FLAG_IMAGE)
-
-	body, _ := json.Marshal(map[string]any{"image": image, "env": env})
-	u := base.JoinPath("api", "apps", app, "deploy")
+	u := base.JoinPath("api", "apps", cmd.String(FLAG_APP), action)
 	if cmd.Bool(FLAG_NO_WAIT) {
 		u.RawQuery = "wait=false"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+	var payload io.Reader = http.NoBody
+	if body != nil {
+		js, _ := json.Marshal(body)
+		payload = bytes.NewReader(js)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), payload)
 	if err != nil {
 		return usageError("%v", err)
 	}
@@ -146,7 +185,7 @@ func deploy(ctx context.Context, cmd *cli.Command) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "dty/"+version)
 
-	fmt.Fprintf(stderr, "dty: deploying %s to %s ...\n", image, app)
+	fmt.Fprintf(stderr, "dty: %s ...\n", what)
 	resp, err := (&http.Client{Timeout: cmd.Duration(FLAG_TIMEOUT)}).Do(req)
 	if err != nil {
 		return usageError("%v", err)

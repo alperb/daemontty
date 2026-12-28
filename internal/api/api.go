@@ -70,6 +70,7 @@ func (s *Server) App() *fiber.App {
 	app.Post("/api/apps/:name/restart", admin, s.loadApp, s.restart)
 
 	app.Post("/api/apps/:name/deploy", s.tokenOrAdmin, s.deploy)
+	app.Post("/api/apps/:name/rollback", s.tokenOrAdmin, s.rollback)
 	app.Get("/api/apps/:name/deploys/:id", s.tokenOrAdmin, s.getDeploy)
 
 	app.Use("/api", func(c fiber.Ctx) error { return fiber.ErrNotFound })

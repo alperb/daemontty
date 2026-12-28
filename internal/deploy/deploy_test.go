@@ -34,24 +34,67 @@ type fakeRT struct {
 	pullDelay   time.Duration
 	removed     []string
 	authSeen    *runtime.RegistryAuth
+	pulls       int
+	// images maps a tag to the image ID it resolves to on this host; present
+	// holds every image ID on the host, because Docker keeps an image after
+	// its tag moves on.
+	images  map[string]string
+	present map[string]bool
+	// registry is what a pull of a tag would fetch; defaults to "sha256:"+tag.
+	registry map[string]string
 }
 
 func newFakeRT() *fakeRT {
-	return &fakeRT{containers: map[string]*runtime.Container{}, specs: map[string]runtime.RunSpec{}, nextPort: 40000}
+	return &fakeRT{
+		containers: map[string]*runtime.Container{}, specs: map[string]runtime.RunSpec{}, nextPort: 40000,
+		images: map[string]string{}, present: map[string]bool{}, registry: map[string]string{},
+	}
 }
 
 func (f *fakeRT) Pull(ctx context.Context, image string, auth *runtime.RegistryAuth, log io.Writer) error {
 	f.mu.Lock()
 	f.inFlight++
+	f.pulls++
 	f.maxFlight = max(f.maxFlight, f.inFlight)
 	f.authSeen = auth
 	err, delay := f.pullErr, f.pullDelay
 	f.mu.Unlock()
 	time.Sleep(delay)
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.inFlight--
-	f.mu.Unlock()
+	if err == nil {
+		id, ok := f.registry[image]
+		if !ok {
+			id = "sha256:" + image
+		}
+		f.images[image] = id
+		f.present[id] = true
+	}
 	return err
+}
+
+func (f *fakeRT) ImageID(ctx context.Context, image string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, ok := f.images[image]; ok && f.present[id] {
+		return id, nil
+	}
+	if f.present[image] {
+		return image, nil
+	}
+	return "", runtime.ErrImageNotFound
+}
+
+func (f *fakeRT) dropImage(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.present, id)
+	for tag, v := range f.images {
+		if v == id {
+			delete(f.images, tag)
+		}
+	}
 }
 
 func (f *fakeRT) Run(ctx context.Context, spec runtime.RunSpec) (string, error) {
@@ -506,6 +549,144 @@ func TestNoHealthPathUsesTCP(t *testing.T) {
 	e.deploy(t, "img:1", nil)
 	if got := e.health.targets[0]; got.Path != "" {
 		t.Fatalf("expected a TCP probe, got %+v", got)
+	}
+}
+
+func (e *env) rollback(t *testing.T, target *int64) store.Deploy {
+	t.Helper()
+	app, err := e.st.AppByID(context.Background(), e.app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, done, err := e.d.StartRollback(context.Background(), app, target, Request{Trigger: "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return <-done
+}
+
+func (e *env) setEnv(t *testing.T, env map[string]string) {
+	t.Helper()
+	if err := e.st.ReplaceEnv(context.Background(), e.app.ID, env); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRollbackRestoresExactImageAndEnv(t *testing.T) {
+	e := setup(t)
+	e.setEnv(t, map[string]string{"DB_URL": "old"})
+	d1 := e.deploy(t, "app:latest", map[string]string{"FLAG": "x"})
+	if d1.ImageID != "sha256:app:latest" {
+		t.Fatalf("image ID not recorded: %+v", d1)
+	}
+
+	// The tag moves and the env is renamed before the next deploy.
+	e.rt.registry["app:latest"] = "sha256:newer"
+	e.setEnv(t, map[string]string{"DATABASE_URL": "new"})
+	d2 := e.deploy(t, "app:latest", nil)
+	if d2.ImageID != "sha256:newer" {
+		t.Fatalf("d2 = %+v", d2)
+	}
+
+	pulls := e.rt.pulls
+	r := e.rollback(t, nil)
+	if r.Status != store.StatusSucceeded || r.RollbackOf == nil || *r.RollbackOf != d1.ID {
+		t.Fatalf("rollback = %+v", r)
+	}
+	if e.rt.pulls != pulls {
+		t.Fatal("rollback pulled although the image was on the host")
+	}
+	spec := e.rt.specs[r.ContainerID]
+	if spec.Image != d1.ImageID {
+		t.Fatalf("rolled back to image %q, want %q", spec.Image, d1.ImageID)
+	}
+	if got := strings.Join(spec.Env, ","); got != "DB_URL=old,FLAG=x" {
+		t.Fatalf("rollback env = %s", got)
+	}
+	if *e.current(t) != r.ID || !strings.Contains(r.Log, "env restored from deploy #1") {
+		t.Fatalf("current=%d log:\n%s", *e.current(t), r.Log)
+	}
+	stored, _ := e.st.Env(context.Background(), e.app.ID)
+	if stored["DATABASE_URL"] != "new" || stored["DB_URL"] != "" {
+		t.Fatalf("rollback must not rewrite the app's stored env: %v", stored)
+	}
+}
+
+func TestRollbackTwiceUndoesTheRollback(t *testing.T) {
+	e := setup(t)
+	e.deploy(t, "img:1", nil)
+	d2 := e.deploy(t, "img:2", nil)
+	e.rollback(t, nil)
+	r2 := e.rollback(t, nil)
+	if r2.Status != store.StatusSucceeded || *r2.RollbackOf != d2.ID || e.rt.specs[r2.ContainerID].Image != d2.ImageID {
+		t.Fatalf("second rollback = %+v", r2)
+	}
+}
+
+func TestRollbackRepullsMissingImageOnlyIfUnchanged(t *testing.T) {
+	e := setup(t)
+	d1 := e.deploy(t, "img:1", nil)
+	e.deploy(t, "img:2", nil)
+
+	e.rt.dropImage(d1.ImageID)
+	r := e.rollback(t, nil)
+	if r.Status != store.StatusSucceeded || e.rt.specs[r.ContainerID].Image != d1.ImageID {
+		t.Fatalf("repull rollback = %+v", r)
+	}
+
+	live := *e.current(t)
+	e.rt.dropImage(d1.ImageID)
+	e.rt.registry["img:1"] = "sha256:tampered"
+	bad := e.rollback(t, &d1.ID)
+	if bad.Status != store.StatusFailed || !strings.Contains(bad.Error, "refusing to roll back to a different image") {
+		t.Fatalf("moved tag = %+v", bad)
+	}
+	if *e.current(t) != live {
+		t.Fatal("a refused rollback changed what is live")
+	}
+}
+
+func TestRollbackTargetErrors(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	start := func(target *int64) error {
+		app, _ := e.st.AppByID(ctx, e.app.ID)
+		_, _, err := e.d.StartRollback(ctx, app, target, Request{Trigger: "api"})
+		return err
+	}
+	if err := start(nil); !errors.Is(err, ErrNoRollbackTarget) {
+		t.Fatalf("never deployed: %v", err)
+	}
+	d1 := e.deploy(t, "img:1", nil)
+	if err := start(nil); !errors.Is(err, ErrNoRollbackTarget) {
+		t.Fatalf("single deploy: %v", err)
+	}
+	if err := start(&d1.ID); !errors.Is(err, ErrAlreadyLive) {
+		t.Fatalf("target is live: %v", err)
+	}
+	e.rt.pullErr = errors.New("nope")
+	failed := e.deploy(t, "img:broken", nil)
+	e.rt.pullErr = nil
+	if err := start(&failed.ID); !errors.Is(err, ErrNotRollbackable) {
+		t.Fatalf("failed target: %v", err)
+	}
+	missing := int64(999)
+	if err := start(&missing); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown target: %v", err)
+	}
+}
+
+func TestRollbackGoesThroughHealthGate(t *testing.T) {
+	e := setup(t)
+	e.deploy(t, "img:1", nil)
+	d2 := e.deploy(t, "img:2", nil)
+	e.health.set(errors.New("GET / returned 500"))
+	r := e.rollback(t, nil)
+	if r.Status != store.StatusFailed || !strings.Contains(r.Error, "health check failed") {
+		t.Fatalf("unhealthy rollback = %+v", r)
+	}
+	if *e.current(t) != d2.ID {
+		t.Fatal("unhealthy rollback took traffic")
 	}
 }
 

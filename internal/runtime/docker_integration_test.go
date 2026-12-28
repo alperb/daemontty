@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,8 +34,18 @@ func TestDockerLifecycle(t *testing.T) {
 	if err := d.Pull(ctx, image, nil, os.Stderr); err != nil {
 		t.Fatal(err)
 	}
+	imageID, err := d.ImageID(ctx, image)
+	if err != nil || !strings.HasPrefix(imageID, "sha256:") {
+		t.Fatalf("image ID: %q %v", imageID, err)
+	}
+	if again, err := d.ImageID(ctx, imageID); err != nil || again != imageID {
+		t.Fatalf("lookup by ID: %q %v", again, err)
+	}
+	if _, err := d.ImageID(ctx, "docker.io/library/this-image-does-not-exist-dty:nope"); err != ErrImageNotFound {
+		t.Fatalf("missing image: %v", err)
+	}
 	name := "dty-itest-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	id, err := d.Run(ctx, RunSpec{Name: name, Image: image, Port: 80, Env: []string{"WHOAMI_NAME=itest"},
+	id, err := d.Run(ctx, RunSpec{Name: name, Image: imageID, Port: 80, Env: []string{"WHOAMI_NAME=itest"},
 		Labels: map[string]string{LabelManaged: "true", LabelApp: "itest"}})
 	if err != nil {
 		t.Fatal(err)

@@ -162,6 +162,45 @@ func TestDeploysAndOverrideEncryption(t *testing.T) {
 	}
 }
 
+func TestRollbackRecords(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	a := mkApp(t, s, "a")
+	d1, _ := s.CreateDeploy(ctx, Deploy{AppID: a.ID, Image: "img:1", Trigger: "api"})
+	s.SetDeployImageID(ctx, d1.ID, "sha256:one")
+	if err := s.SetDeployEnvSnapshot(ctx, a.ID, d1.ID, map[string]string{"DB_URL": "postgres://u:hunter2@db"}); err != nil {
+		t.Fatal(err)
+	}
+	s.FinishDeploy(ctx, d1.ID, StatusSucceeded, "", "")
+	d2, _ := s.CreateDeploy(ctx, Deploy{AppID: a.ID, Image: "img:2", Trigger: "api"})
+	s.FinishDeploy(ctx, d2.ID, StatusFailed, "boom", "")
+	d3, _ := s.CreateDeploy(ctx, Deploy{AppID: a.ID, Image: "img:1", ImageID: "sha256:one", RollbackOf: &d1.ID, Trigger: "api"})
+
+	prev, err := s.PreviousLiveDeploy(ctx, a.ID, d3.ID)
+	if err != nil || prev.ID != d1.ID || prev.ImageID != "sha256:one" || prev.EnvSnapshot["DB_URL"] != "postgres://u:hunter2@db" {
+		t.Fatalf("previous live = %+v, %v", prev, err)
+	}
+	if _, err := s.PreviousLiveDeploy(ctx, a.ID, d1.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("nothing before d1: %v", err)
+	}
+	got, _ := s.DeployByID(ctx, a.ID, d3.ID)
+	if got.RollbackOf == nil || *got.RollbackOf != d1.ID || got.ImageID != "sha256:one" {
+		t.Fatalf("rollback deploy = %+v", got)
+	}
+
+	var raw []byte
+	s.db.QueryRow(`SELECT env_snapshot FROM deploys WHERE id = ?`, d1.ID).Scan(&raw)
+	if bytes.Contains(raw, []byte("hunter2")) {
+		t.Fatal("env snapshot stored in plaintext")
+	}
+	b := mkApp(t, s, "b")
+	if _, err := s.db.Exec(`UPDATE deploys SET app_id = ? WHERE id = ?`, b.ID, d1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeployByID(ctx, b.ID, d1.ID); err == nil {
+		t.Fatal("snapshot decrypted after being moved to another app")
+	}
+}
+
 func TestSessionsAndPasswordReset(t *testing.T) {
 	s, ctx := newStore(t), context.Background()
 	if _, err := s.AdminPasswordHash(ctx); !errors.Is(err, ErrNotFound) {

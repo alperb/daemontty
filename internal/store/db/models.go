@@ -40,6 +40,9 @@ type Deploy struct {
 	Log         string
 	CreatedAt   int64
 	FinishedAt  sql.NullInt64
+	ImageID     string
+	RollbackOf  sql.NullInt64
+	EnvSnapshot []byte
 }
 
 type EnvVar struct {

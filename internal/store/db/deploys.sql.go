@@ -11,15 +11,21 @@ import (
 )
 
 const createDeploy = `-- name: CreateDeploy :one
-INSERT INTO deploys (app_id, image, env_override, status, "trigger", token_id, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO deploys (app_id, image, image_id, rollback_of, env_override, env_snapshot, status, "trigger", token_id, created_at)
+VALUES (
+    ?1, ?2, ?3, ?4, ?5,
+    ?6, ?7, ?8, ?9, ?10
+)
 RETURNING id
 `
 
 type CreateDeployParams struct {
 	AppID       int64
 	Image       string
+	ImageID     string
+	RollbackOf  sql.NullInt64
 	EnvOverride []byte
+	EnvSnapshot []byte
 	Status      string
 	Trigger     string
 	TokenID     sql.NullInt64
@@ -30,7 +36,10 @@ func (q *Queries) CreateDeploy(ctx context.Context, arg CreateDeployParams) (int
 	row := q.db.QueryRowContext(ctx, createDeploy,
 		arg.AppID,
 		arg.Image,
+		arg.ImageID,
+		arg.RollbackOf,
 		arg.EnvOverride,
+		arg.EnvSnapshot,
 		arg.Status,
 		arg.Trigger,
 		arg.TokenID,
@@ -42,7 +51,7 @@ func (q *Queries) CreateDeploy(ctx context.Context, arg CreateDeployParams) (int
 }
 
 const deployByID = `-- name: DeployByID :one
-SELECT id, app_id, image, env_override, status, "trigger", token_id, container_id, error, log, created_at, finished_at FROM deploys WHERE id = ?1 AND app_id = ?2
+SELECT id, app_id, image, env_override, status, "trigger", token_id, container_id, error, log, created_at, finished_at, image_id, rollback_of, env_snapshot FROM deploys WHERE id = ?1 AND app_id = ?2
 `
 
 type DeployByIDParams struct {
@@ -66,6 +75,9 @@ func (q *Queries) DeployByID(ctx context.Context, arg DeployByIDParams) (Deploy,
 		&i.Log,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.ImageID,
+		&i.RollbackOf,
+		&i.EnvSnapshot,
 	)
 	return i, err
 }
@@ -119,7 +131,7 @@ func (q *Queries) FinishDeploy(ctx context.Context, arg FinishDeployParams) erro
 }
 
 const listDeploys = `-- name: ListDeploys :many
-SELECT id, app_id, image, env_override, status, "trigger", token_id, container_id, error, log, created_at, finished_at FROM deploys WHERE app_id = ?1 ORDER BY id DESC LIMIT ?2
+SELECT id, app_id, image, env_override, status, "trigger", token_id, container_id, error, log, created_at, finished_at, image_id, rollback_of, env_snapshot FROM deploys WHERE app_id = ?1 ORDER BY id DESC LIMIT ?2
 `
 
 type ListDeploysParams struct {
@@ -149,6 +161,9 @@ func (q *Queries) ListDeploys(ctx context.Context, arg ListDeploysParams) ([]Dep
 			&i.Log,
 			&i.CreatedAt,
 			&i.FinishedAt,
+			&i.ImageID,
+			&i.RollbackOf,
+			&i.EnvSnapshot,
 		); err != nil {
 			return nil, err
 		}
@@ -163,6 +178,42 @@ func (q *Queries) ListDeploys(ctx context.Context, arg ListDeploysParams) ([]Dep
 	return items, nil
 }
 
+const previousLiveDeploy = `-- name: PreviousLiveDeploy :one
+SELECT id, app_id, image, env_override, status, "trigger", token_id, container_id, error, log, created_at, finished_at, image_id, rollback_of, env_snapshot FROM deploys
+WHERE app_id = ?1 AND id < ?2 AND status = ?3
+ORDER BY id DESC
+LIMIT 1
+`
+
+type PreviousLiveDeployParams struct {
+	AppID           int64
+	BeforeID        int64
+	SucceededStatus string
+}
+
+func (q *Queries) PreviousLiveDeploy(ctx context.Context, arg PreviousLiveDeployParams) (Deploy, error) {
+	row := q.db.QueryRowContext(ctx, previousLiveDeploy, arg.AppID, arg.BeforeID, arg.SucceededStatus)
+	var i Deploy
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.Image,
+		&i.EnvOverride,
+		&i.Status,
+		&i.Trigger,
+		&i.TokenID,
+		&i.ContainerID,
+		&i.Error,
+		&i.Log,
+		&i.CreatedAt,
+		&i.FinishedAt,
+		&i.ImageID,
+		&i.RollbackOf,
+		&i.EnvSnapshot,
+	)
+	return i, err
+}
+
 const setDeployContainer = `-- name: SetDeployContainer :exec
 UPDATE deploys SET container_id = ?1 WHERE id = ?2
 `
@@ -174,5 +225,33 @@ type SetDeployContainerParams struct {
 
 func (q *Queries) SetDeployContainer(ctx context.Context, arg SetDeployContainerParams) error {
 	_, err := q.db.ExecContext(ctx, setDeployContainer, arg.ContainerID, arg.ID)
+	return err
+}
+
+const setDeployEnvSnapshot = `-- name: SetDeployEnvSnapshot :exec
+UPDATE deploys SET env_snapshot = ?1 WHERE id = ?2
+`
+
+type SetDeployEnvSnapshotParams struct {
+	EnvSnapshot []byte
+	ID          int64
+}
+
+func (q *Queries) SetDeployEnvSnapshot(ctx context.Context, arg SetDeployEnvSnapshotParams) error {
+	_, err := q.db.ExecContext(ctx, setDeployEnvSnapshot, arg.EnvSnapshot, arg.ID)
+	return err
+}
+
+const setDeployImageID = `-- name: SetDeployImageID :exec
+UPDATE deploys SET image_id = ?1 WHERE id = ?2
+`
+
+type SetDeployImageIDParams struct {
+	ImageID string
+	ID      int64
+}
+
+func (q *Queries) SetDeployImageID(ctx context.Context, arg SetDeployImageIDParams) error {
+	_, err := q.db.ExecContext(ctx, setDeployImageID, arg.ImageID, arg.ID)
 	return err
 }
