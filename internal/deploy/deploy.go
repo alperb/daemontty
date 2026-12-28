@@ -24,6 +24,7 @@ const (
 	HOST_UPSTREAM             = "127.0.0.1"
 	FORMAT_LOG_TIME           = "15:04:05"
 	LENGTH_CONTAINER_ID_SHORT = 12
+	PREFIX_IMAGE_ID           = "sha256:"
 	DURATION_RECORD_RESULT    = 10 * time.Second
 	// Several passes in a row, so an app that answers once and then crashes
 	// never receives traffic.
@@ -58,11 +59,21 @@ type Deployer struct {
 
 // Callers must validate Image and Env; Run passes them to Docker as-is.
 type Request struct {
-	Image   string
-	Env     map[string]string
-	Trigger string // "api" (deploy token) or "admin"
-	TokenID *int64
+	Image string
+	// Set for rollbacks: the exact image and env the target deploy ran (ADR 0028).
+	ImageID     string
+	EnvSnapshot map[string]string
+	RollbackOf  *int64
+	Env         map[string]string
+	Trigger     string // "api" (deploy token) or "admin"
+	TokenID     *int64
 }
+
+var (
+	ErrNoRollbackTarget = errors.New("nothing to roll back to: no earlier deploy went live")
+	ErrNotRollbackable  = errors.New("only a deploy that went live can be rolled back to")
+	ErrAlreadyLive      = errors.New("that deploy is already live")
+)
 
 // Overlapping CI pipelines queue here instead of failing.
 func (d *Deployer) lockApp(ctx context.Context, appID int64) (func(), error) {
@@ -88,7 +99,8 @@ func (d *Deployer) lockApp(ctx context.Context, appID int64) (func(), error) {
 // not leave a half-switched app.
 func (d *Deployer) Start(ctx context.Context, app store.App, req Request) (store.Deploy, <-chan store.Deploy, error) {
 	dep, err := d.Store.CreateDeploy(ctx, store.Deploy{
-		AppID: app.ID, Image: req.Image, EnvOverride: req.Env, Trigger: req.Trigger, TokenID: req.TokenID,
+		AppID: app.ID, Image: req.Image, ImageID: req.ImageID, RollbackOf: req.RollbackOf,
+		EnvOverride: req.Env, EnvSnapshot: req.EnvSnapshot, Trigger: req.Trigger, TokenID: req.TokenID,
 	})
 	if err != nil {
 		return store.Deploy{}, nil, err
@@ -105,6 +117,39 @@ func (d *Deployer) Start(ctx context.Context, app store.App, req Request) (store
 }
 
 func (d *Deployer) Wait() { d.wg.Wait() }
+
+// Without targetID the target is whatever was live before the current deploy,
+// so rolling back twice undoes the first rollback.
+func (d *Deployer) StartRollback(ctx context.Context, app store.App, targetID *int64, req Request) (store.Deploy, <-chan store.Deploy, error) {
+	var target store.Deploy
+	var err error
+	switch {
+	case targetID != nil:
+		target, err = d.Store.DeployByID(ctx, app.ID, *targetID)
+		if err != nil {
+			return store.Deploy{}, nil, err
+		}
+		if target.Status != store.StatusSucceeded {
+			return store.Deploy{}, nil, ErrNotRollbackable
+		}
+		if app.CurrentDeployID != nil && *app.CurrentDeployID == target.ID {
+			return store.Deploy{}, nil, ErrAlreadyLive
+		}
+	case app.CurrentDeployID == nil:
+		return store.Deploy{}, nil, ErrNoRollbackTarget
+	default:
+		target, err = d.Store.PreviousLiveDeploy(ctx, app.ID, *app.CurrentDeployID)
+		if errors.Is(err, store.ErrNotFound) {
+			return store.Deploy{}, nil, ErrNoRollbackTarget
+		}
+		if err != nil {
+			return store.Deploy{}, nil, err
+		}
+	}
+	req.Image, req.ImageID, req.RollbackOf = target.Image, target.ImageID, &target.ID
+	req.Env, req.EnvSnapshot = target.EnvOverride, target.EnvSnapshot
+	return d.Start(ctx, app, req)
+}
 
 type logBuf struct {
 	mu sync.Mutex
@@ -138,18 +183,44 @@ func shortID(id string) string {
 	return id
 }
 
-func envList(base, override map[string]string) []string {
+func mergeEnv(base, override map[string]string) map[string]string {
 	m := maps.Clone(base)
 	if m == nil {
 		m = map[string]string{}
 	}
 	maps.Copy(m, override)
-	out := make([]string, 0, len(m))
-	for k, v := range m {
+	return m
+}
+
+func envList(env map[string]string) []string {
+	out := make([]string, 0, len(env))
+	for k, v := range env {
 		out = append(out, k+"="+v)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// A rollback reruns the target's exact env; anything else merges the app's
+// current env with this deploy's overrides and records the result so a later
+// rollback can restore it (ADR 0028).
+func (d *Deployer) resolveEnv(ctx context.Context, app store.App, dep store.Deploy, log *logBuf) (map[string]string, error) {
+	if dep.RollbackOf != nil && dep.EnvSnapshot != nil {
+		log.printf("env restored from deploy #%d (%d vars)", *dep.RollbackOf, len(dep.EnvSnapshot))
+		return dep.EnvSnapshot, nil
+	}
+	if dep.RollbackOf != nil {
+		log.printf("warning: deploy #%d has no env snapshot; using the app's current env", *dep.RollbackOf)
+	}
+	stored, err := d.Store.Env(ctx, app.ID)
+	if err != nil {
+		return nil, fmt.Errorf("load env: %w", err)
+	}
+	env := mergeEnv(stored, dep.EnvOverride)
+	if err := d.Store.SetDeployEnvSnapshot(ctx, app.ID, dep.ID, env); err != nil {
+		return nil, fmt.Errorf("record env snapshot: %w", err)
+	}
+	return env, nil
 }
 
 func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store.Deploy {
@@ -177,28 +248,26 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 	if err != nil {
 		return fail(fmt.Errorf("load app: %w", err))
 	}
-	log.printf("deploy #%d of %s: %s", dep.ID, app.Name, dep.Image)
-
-	var auth *runtime.RegistryAuth
-	if user, pass, err := d.Store.RegistryAuth(ctx, app.ID); err != nil {
-		return fail(fmt.Errorf("load registry credentials: %w", err))
-	} else if user != "" {
-		auth = &runtime.RegistryAuth{Username: user, Password: pass}
-	}
-	log.printf("pulling image")
-	if err := d.RT.Pull(ctx, dep.Image, auth, log); err != nil {
-		return fail(fmt.Errorf("pull %s: %w", dep.Image, err))
+	if dep.RollbackOf != nil {
+		log.printf("deploy #%d of %s: rollback to deploy #%d (%s)", dep.ID, app.Name, *dep.RollbackOf, dep.Image)
+	} else {
+		log.printf("deploy #%d of %s: %s", dep.ID, app.Name, dep.Image)
 	}
 
-	env, err := d.Store.Env(ctx, app.ID)
+	imageID, err := d.resolveImage(ctx, app, dep, log)
 	if err != nil {
-		return fail(fmt.Errorf("load env: %w", err))
+		return fail(err)
 	}
-	log.printf("starting container (port %d, %d env vars)", app.Port, len(env)+len(dep.EnvOverride))
+
+	env, err := d.resolveEnv(ctx, app, dep, log)
+	if err != nil {
+		return fail(err)
+	}
+	log.printf("starting container (port %d, %d env vars)", app.Port, len(env))
 	newID, err = d.RT.Run(ctx, runtime.RunSpec{
 		Name:  containerName(app.Name, dep.ID),
-		Image: dep.Image,
-		Env:   envList(env, dep.EnvOverride),
+		Image: imageID,
+		Env:   envList(env),
 		Port:  app.Port,
 		Labels: map[string]string{
 			runtime.LabelManaged: "true",
@@ -242,6 +311,56 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 	}
 	log.printf("deploy #%d succeeded: https://%s", dep.ID, app.Domain)
 	return d.finish(dep, store.StatusSucceeded, "", log)
+}
+
+// Containers are started by image ID, never by tag, so the deploy record says
+// exactly what ran and a rollback can bring back exactly that (ADR 0028).
+func (d *Deployer) resolveImage(ctx context.Context, app store.App, dep store.Deploy, log *logBuf) (string, error) {
+	if dep.ImageID != "" {
+		id, err := d.RT.ImageID(ctx, dep.ImageID)
+		if err == nil {
+			log.printf("using image %s already on this host", shortImageID(id))
+			return id, nil
+		}
+		if !errors.Is(err, runtime.ErrImageNotFound) {
+			return "", fmt.Errorf("inspect image: %w", err)
+		}
+		log.printf("image %s is no longer on this host; pulling %s", shortImageID(dep.ImageID), dep.Image)
+	}
+	if err := d.pull(ctx, app, dep.Image, log); err != nil {
+		return "", err
+	}
+	id, err := d.RT.ImageID(ctx, dep.Image)
+	if err != nil {
+		return "", fmt.Errorf("inspect pulled image: %w", err)
+	}
+	if dep.ImageID != "" && id != dep.ImageID {
+		return "", fmt.Errorf("%s now points to image %s, not %s; refusing to roll back to a different image",
+			dep.Image, shortImageID(id), shortImageID(dep.ImageID))
+	}
+	if err := d.Store.SetDeployImageID(ctx, dep.ID, id); err != nil {
+		return "", err
+	}
+	log.printf("image %s", shortImageID(id))
+	return id, nil
+}
+
+func (d *Deployer) pull(ctx context.Context, app store.App, image string, log *logBuf) error {
+	var auth *runtime.RegistryAuth
+	if user, pass, err := d.Store.RegistryAuth(ctx, app.ID); err != nil {
+		return fmt.Errorf("load registry credentials: %w", err)
+	} else if user != "" {
+		auth = &runtime.RegistryAuth{Username: user, Password: pass}
+	}
+	log.printf("pulling image")
+	if err := d.RT.Pull(ctx, image, auth, log); err != nil {
+		return fmt.Errorf("pull %s: %w", image, err)
+	}
+	return nil
+}
+
+func shortImageID(id string) string {
+	return shortID(strings.TrimPrefix(id, PREFIX_IMAGE_ID))
 }
 
 func (d *Deployer) finish(dep store.Deploy, status store.DeployStatus, errMsg string, log *logBuf) store.Deploy {

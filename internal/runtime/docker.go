@@ -28,7 +28,10 @@ const (
 	COUNT_LOG_FILES_MAXIMUM = "3"
 )
 
-var ErrNotFound = errors.New("container not found")
+var (
+	ErrNotFound      = errors.New("container not found")
+	ErrImageNotFound = errors.New("image not found on this host")
+)
 
 type Docker struct {
 	cli *client.Client
@@ -84,6 +87,17 @@ func (d *Docker) Pull(ctx context.Context, image string, auth *RegistryAuth, log
 		}
 	}
 	return nil
+}
+
+func (d *Docker) ImageID(ctx context.Context, image string) (string, error) {
+	res, err := d.cli.ImageInspect(ctx, image)
+	if cerrdefs.IsNotFound(err) {
+		return "", ErrImageNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return res.ID, nil
 }
 
 func (d *Docker) Run(ctx context.Context, spec RunSpec) (string, error) {

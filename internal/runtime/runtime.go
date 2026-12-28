@@ -38,6 +38,9 @@ type Container struct {
 
 type Runtime interface {
 	Pull(ctx context.Context, image string, auth *RegistryAuth, log io.Writer) error
+	// Accepts a reference or an ID; returns ErrImageNotFound if the image is
+	// not on this host.
+	ImageID(ctx context.Context, image string) (string, error)
 	Run(ctx context.Context, spec RunSpec) (string, error)
 	// Returns ErrNotFound if the container does not exist.
 	Inspect(ctx context.Context, id string) (Container, error)

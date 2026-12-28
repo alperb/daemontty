@@ -1,7 +1,22 @@
 -- name: CreateDeploy :one
-INSERT INTO deploys (app_id, image, env_override, status, "trigger", token_id, created_at)
-VALUES (sqlc.arg(app_id), sqlc.arg(image), sqlc.arg(env_override), sqlc.arg(status), sqlc.arg(trigger), sqlc.arg(token_id), sqlc.arg(created_at))
+INSERT INTO deploys (app_id, image, image_id, rollback_of, env_override, env_snapshot, status, "trigger", token_id, created_at)
+VALUES (
+    sqlc.arg(app_id), sqlc.arg(image), sqlc.arg(image_id), sqlc.arg(rollback_of), sqlc.arg(env_override),
+    sqlc.arg(env_snapshot), sqlc.arg(status), sqlc.arg(trigger), sqlc.arg(token_id), sqlc.arg(created_at)
+)
 RETURNING id;
+
+-- name: SetDeployImageID :exec
+UPDATE deploys SET image_id = sqlc.arg(image_id) WHERE id = sqlc.arg(id);
+
+-- name: SetDeployEnvSnapshot :exec
+UPDATE deploys SET env_snapshot = sqlc.arg(env_snapshot) WHERE id = sqlc.arg(id);
+
+-- name: PreviousLiveDeploy :one
+SELECT * FROM deploys
+WHERE app_id = sqlc.arg(app_id) AND id < sqlc.arg(before_id) AND status = sqlc.arg(succeeded_status)
+ORDER BY id DESC
+LIMIT 1;
 
 -- name: SetDeployContainer :exec
 UPDATE deploys SET container_id = sqlc.arg(container_id) WHERE id = sqlc.arg(id);

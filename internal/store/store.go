@@ -342,10 +342,15 @@ const (
 )
 
 type Deploy struct {
-	ID          int64             `json:"id"`
-	AppID       int64             `json:"-"`
-	Image       string            `json:"image"`
+	ID    int64  `json:"id"`
+	AppID int64  `json:"-"`
+	Image string `json:"image"`
+	// Docker's content-addressed image ID; tags can move, this cannot (ADR 0028).
+	ImageID     string            `json:"image_id,omitempty"`
+	RollbackOf  *int64            `json:"rollback_of,omitempty"`
 	EnvOverride map[string]string `json:"-"`
+	// The exact env the container ran with, so a rollback restores it (ADR 0028).
+	EnvSnapshot map[string]string `json:"-"`
 	EnvKeys     []string          `json:"env_override_keys,omitempty"`
 	Status      DeployStatus      `json:"status"`
 	Trigger     string            `json:"trigger"`
@@ -357,46 +362,86 @@ type Deploy struct {
 	FinishedAt  *time.Time        `json:"finished_at"`
 }
 
-func deployAAD(appID int64) []byte { return fmt.Appendf(nil, "deploy-env:%d", appID) }
+func deployAAD(appID int64) []byte   { return fmt.Appendf(nil, "deploy-env:%d", appID) }
+func snapshotAAD(appID int64) []byte { return fmt.Appendf(nil, "deploy-snapshot:%d", appID) }
+
+func (s *Store) sealMap(m map[string]string, aad []byte) []byte {
+	if m == nil {
+		return nil
+	}
+	js, _ := json.Marshal(m)
+	return s.box.Seal(js, aad)
+}
+
+func (s *Store) openMap(blob, aad []byte) (map[string]string, error) {
+	if blob == nil {
+		return nil, nil
+	}
+	js, err := s.box.Open(blob, aad)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]string
+	return m, json.Unmarshal(js, &m)
+}
 
 func (s *Store) deployFromRow(r db.Deploy, withLog bool) (Deploy, error) {
 	d := Deploy{
-		ID: r.ID, AppID: r.AppID, Image: r.Image, Status: DeployStatus(r.Status), Trigger: r.Trigger,
+		ID: r.ID, AppID: r.AppID, Image: r.Image, ImageID: r.ImageID, RollbackOf: intPtr(r.RollbackOf),
+		Status: DeployStatus(r.Status), Trigger: r.Trigger,
 		TokenID: intPtr(r.TokenID), ContainerID: r.ContainerID, Error: r.Error,
 		CreatedAt: timeOf(r.CreatedAt), FinishedAt: timePtr(r.FinishedAt),
 	}
 	if withLog {
 		d.Log = r.Log
 	}
-	if r.EnvOverride != nil {
-		js, err := s.box.Open(r.EnvOverride, deployAAD(r.AppID))
-		if err != nil {
-			return d, fmt.Errorf("decrypt deploy env: %w", err)
-		}
-		if err := json.Unmarshal(js, &d.EnvOverride); err != nil {
-			return d, err
-		}
+	var err error
+	if d.EnvOverride, err = s.openMap(r.EnvOverride, deployAAD(r.AppID)); err != nil {
+		return d, fmt.Errorf("decrypt deploy env: %w", err)
+	}
+	if len(d.EnvOverride) > 0 {
 		d.EnvKeys = slices.Sorted(maps.Keys(d.EnvOverride))
+	}
+	if d.EnvSnapshot, err = s.openMap(r.EnvSnapshot, snapshotAAD(r.AppID)); err != nil {
+		return d, fmt.Errorf("decrypt deploy env snapshot: %w", err)
 	}
 	return d, nil
 }
 
 func (s *Store) CreateDeploy(ctx context.Context, d Deploy) (Deploy, error) {
-	var sealed []byte
+	var override []byte
 	if len(d.EnvOverride) > 0 {
-		js, _ := json.Marshal(d.EnvOverride)
-		sealed = s.box.Seal(js, deployAAD(d.AppID))
+		override = s.sealMap(d.EnvOverride, deployAAD(d.AppID))
 	}
 	now := s.unix()
 	id, err := s.q.CreateDeploy(ctx, db.CreateDeployParams{
-		AppID: d.AppID, Image: d.Image, EnvOverride: sealed, Status: string(StatusRunning),
-		Trigger: d.Trigger, TokenID: nullInt(d.TokenID), CreatedAt: now,
+		AppID: d.AppID, Image: d.Image, ImageID: d.ImageID, RollbackOf: nullInt(d.RollbackOf),
+		EnvOverride: override, EnvSnapshot: s.sealMap(d.EnvSnapshot, snapshotAAD(d.AppID)),
+		Status: string(StatusRunning), Trigger: d.Trigger, TokenID: nullInt(d.TokenID), CreatedAt: now,
 	})
 	if err != nil {
 		return Deploy{}, err
 	}
 	d.ID, d.Status, d.CreatedAt = id, StatusRunning, timeOf(now)
 	return d, nil
+}
+
+func (s *Store) SetDeployImageID(ctx context.Context, id int64, imageID string) error {
+	return s.q.SetDeployImageID(ctx, db.SetDeployImageIDParams{ID: id, ImageID: imageID})
+}
+
+func (s *Store) SetDeployEnvSnapshot(ctx context.Context, appID, id int64, env map[string]string) error {
+	return s.q.SetDeployEnvSnapshot(ctx, db.SetDeployEnvSnapshotParams{ID: id, EnvSnapshot: s.sealMap(env, snapshotAAD(appID))})
+}
+
+// The last deploy before beforeID that went live, i.e. what was serving
+// before it. ErrNotFound if there is none.
+func (s *Store) PreviousLiveDeploy(ctx context.Context, appID, beforeID int64) (Deploy, error) {
+	r, err := s.q.PreviousLiveDeploy(ctx, db.PreviousLiveDeployParams{AppID: appID, BeforeID: beforeID, SucceededStatus: string(StatusSucceeded)})
+	if err != nil {
+		return Deploy{}, notFound(err)
+	}
+	return s.deployFromRow(r, true)
 }
 
 func (s *Store) SetDeployContainer(ctx context.Context, id int64, containerID string) error {

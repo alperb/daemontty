@@ -37,6 +37,10 @@ func (f *fakeRT) Pull(context.Context, string, *runtime.RegistryAuth, io.Writer)
 	return f.pullErr
 }
 
+func (f *fakeRT) ImageID(_ context.Context, image string) (string, error) {
+	return "sha256:" + image, nil
+}
+
 func (f *fakeRT) Run(context.Context, runtime.RunSpec) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -268,6 +272,40 @@ func TestTokenSecretShownOnce(t *testing.T) {
 	if strings.Contains(string(js), secret) || strings.Contains(string(js), secrets.HashToken(secret)) {
 		t.Fatal("token list leaks the secret or its hash")
 	}
+}
+
+func TestRollbackEndpoint(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	h.mkApp("a")
+	h.mkApp("b")
+	tokA := h.mkToken("a")
+	h.asCI(func() {
+		if code, out := h.do("POST", "/api/apps/a/rollback", nil, bearer(tokA)); code != 409 || !strings.Contains(out["error"].(string), "nothing to roll back to") {
+			t.Fatalf("no target: %d %v", code, out)
+		}
+		_, first := h.do("POST", "/api/apps/a/deploy", deployBody("nginx:1"), bearer(tokA))
+		h.do("POST", "/api/apps/a/deploy", deployBody("nginx:2"), bearer(tokA))
+
+		code, out := h.do("POST", "/api/apps/a/rollback", nil, bearer(tokA))
+		dep := out["deploy"].(map[string]any)
+		firstID := first["deploy"].(map[string]any)["id"]
+		if code != 200 || dep["status"] != "succeeded" || dep["rollback_of"] != firstID || dep["image_id"] != "sha256:docker.io/library/nginx:1" {
+			t.Fatalf("rollback: %d %v", code, out)
+		}
+		if code, _ := h.do("POST", "/api/apps/b/rollback", nil, bearer(tokA)); code != 401 {
+			t.Fatalf("token A rolled back app B: %d", code)
+		}
+		if code, _ := h.do("POST", "/api/apps/a/rollback", map[string]any{"deploy_id": 999}, bearer(tokA)); code != 404 {
+			t.Fatalf("unknown target: %d", code)
+		}
+		if code, _ := h.do("POST", "/api/apps/a/rollback", map[string]any{"deploy_id": dep["id"]}, bearer(tokA)); code != 409 {
+			t.Fatalf("already live target: %d", code)
+		}
+		if code, out := h.do("POST", "/api/apps/a/rollback?wait=false", nil, bearer(tokA)); code != 202 || out["status_url"] == nil {
+			t.Fatalf("async rollback: %d %v", code, out)
+		}
+	})
 }
 
 func TestDeployResults(t *testing.T) {

@@ -44,6 +44,14 @@ func (s *Server) getDeploy(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"deploy": d})
 }
 
+func requestFor(c fiber.Ctx) deploy.Request {
+	req := deploy.Request{Trigger: TRIGGER_ADMIN}
+	if tok, ok := c.Locals(KEY_LOCAL_TOKEN).(store.Token); ok {
+		req.Trigger, req.TokenID = TRIGGER_API, &tok.ID
+	}
+	return req
+}
+
 func (s *Server) deploy(c fiber.Ctx) error {
 	var body struct {
 		Image string            `json:"image"`
@@ -60,15 +68,45 @@ func (s *Server) deploy(c fiber.Ctx) error {
 		return err
 	}
 	a := appOf(c)
-	req := deploy.Request{Image: image, Env: body.Env, Trigger: TRIGGER_ADMIN}
-	if tok, ok := c.Locals(KEY_LOCAL_TOKEN).(store.Token); ok {
-		req.Trigger, req.TokenID = TRIGGER_API, &tok.ID
-	}
+	req := requestFor(c)
+	req.Image, req.Env = image, body.Env
 	dep, done, err := s.Deployer.Start(c.Context(), a, req)
 	if err != nil {
 		return err
 	}
 	s.Log.Info("deploy started", "app", a.Name, "deploy", dep.ID, "image", image, "trigger", req.Trigger)
+	return respondDeploy(c, a, dep, done)
+}
+
+// The body is optional: without deploy_id the app goes back to whatever was
+// live before the current deploy.
+func (s *Server) rollback(c fiber.Ctx) error {
+	var body struct {
+		DeployID *int64 `json:"deploy_id"`
+	}
+	if len(c.Body()) > 0 {
+		if err := decodeJSON(c, &body); err != nil {
+			return err
+		}
+	}
+	a := appOf(c)
+	req := requestFor(c)
+	dep, done, err := s.Deployer.StartRollback(c.Context(), a, body.DeployID, req)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return fiber.NewError(fiber.StatusNotFound, "deploy not found")
+	case errors.Is(err, deploy.ErrNoRollbackTarget), errors.Is(err, deploy.ErrNotRollbackable), errors.Is(err, deploy.ErrAlreadyLive):
+		return fiber.NewError(fiber.StatusConflict, err.Error())
+	case err != nil:
+		return err
+	}
+	s.Log.Info("rollback started", "app", a.Name, "deploy", dep.ID, "rollback_of", *dep.RollbackOf, "trigger", req.Trigger)
+	return respondDeploy(c, a, dep, done)
+}
+
+// Shared by deploy and rollback so both keep the ADR 0021 contract:
+// 200 live, 422 failed with the old version still serving, 202 with ?wait=false.
+func respondDeploy(c fiber.Ctx, a store.App, dep store.Deploy, done <-chan store.Deploy) error {
 	if c.Query(QUERY_WAIT) == QUERY_WAIT_FALSE {
 		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
 			"deploy":     dep,
