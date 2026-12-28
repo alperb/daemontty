@@ -43,10 +43,16 @@ const (
 // A failed write is logged, not returned: the action already happened, and
 // refusing to answer would not undo it (ADR 0033).
 func (s *Server) audit(c fiber.Ctx, action, outcome string, app *store.App, target string, detail map[string]any) {
-	e := store.AuditEvent{
-		ActorKind: ACTOR_ANONYMOUS, ClientIP: clientIP(c), Action: action,
-		Outcome: outcome, Target: target, Detail: detail,
+	e := s.auditBase(c, app)
+	e.Action, e.Outcome, e.Target, e.Detail = action, outcome, target, detail
+	if err := s.Store.RecordAudit(c.Context(), e); err != nil {
+		s.Log.Error("record audit event", "action", action, "err", err)
 	}
+}
+
+// Who is acting and from where, taken from the request.
+func (s *Server) auditBase(c fiber.Ctx, app *store.App) store.AuditEvent {
+	e := store.AuditEvent{ActorKind: ACTOR_ANONYMOUS, ClientIP: clientIP(c)}
 	if tok, ok := c.Locals(KEY_LOCAL_TOKEN).(store.Token); ok {
 		e.ActorKind, e.ActorID, e.ActorLabel = ACTOR_TOKEN, &tok.ID, tok.Name
 	} else if admin, _ := c.Locals(KEY_LOCAL_ADMIN).(bool); admin {
@@ -55,9 +61,7 @@ func (s *Server) audit(c fiber.Ctx, action, outcome string, app *store.App, targ
 	if app != nil {
 		e.AppID, e.AppName = &app.ID, app.Name
 	}
-	if err := s.Store.RecordAudit(c.Context(), e); err != nil {
-		s.Log.Error("record audit event", "action", action, "err", err)
-	}
+	return e
 }
 
 func id(n int64) string { return strconv.FormatInt(n, 10) }

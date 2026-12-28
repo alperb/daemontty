@@ -129,3 +129,55 @@ func TestDockerLifecycle(t *testing.T) {
 		t.Fatal("pull of missing image succeeded")
 	}
 }
+
+func TestDockerExec(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	pathSocket := os.Getenv("DTY_PATH_DOCKER_SOCKET")
+	if pathSocket == "" {
+		pathSocket = "/var/run/docker.sock"
+	}
+	d, err := NewDocker(pathSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Ping(ctx); err != nil {
+		t.Skipf("docker not available: %v", err)
+	}
+	const image = "docker.io/library/nginx:1.27-alpine"
+	if err := d.Pull(ctx, image, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	id, err := d.Run(ctx, RunSpec{Name: "dty-itest-exec-" + strconv.FormatInt(time.Now().UnixNano(), 36), Image: image, Port: 80,
+		Labels: map[string]string{LabelManaged: "true", LabelApp: "itest-exec"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Remove(context.Background(), id) })
+
+	sess, err := d.Exec(ctx, id, []string{"sh", "-c", "read x; echo got-$x-$(stty size); exit 3"}, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if err := sess.Resize(ctx, 120, 40); err != nil {
+		t.Fatalf("resize: %v", err)
+	}
+	if _, err := sess.Write([]byte("hello\n")); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(sess)
+	if !strings.Contains(string(out), "got-hello-40 120") {
+		t.Fatalf("exec output: %q", out)
+	}
+	var code int
+	for range 20 {
+		if code, err = sess.ExitCode(ctx); err == nil && code != 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if code != 3 {
+		t.Fatalf("exit code = %d, %v", code, err)
+	}
+}

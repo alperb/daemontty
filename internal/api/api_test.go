@@ -31,6 +31,7 @@ type fakeRT struct {
 	n       int
 	pullErr error
 	running map[string]bool
+	exec    *echoExec
 }
 
 func (f *fakeRT) Pull(context.Context, string, *runtime.RegistryAuth, io.Writer) error {
@@ -38,6 +39,13 @@ func (f *fakeRT) Pull(context.Context, string, *runtime.RegistryAuth, io.Writer)
 }
 
 func (f *fakeRT) ListManaged(context.Context) ([]runtime.Container, error) { return nil, nil }
+
+func (f *fakeRT) Exec(_ context.Context, id string, cmd []string, cols, rows uint) (runtime.ExecSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.exec = &echoExec{ch: make(chan []byte, 16), cmd: cmd, size: [2]uint{cols, rows}}
+	return f.exec, nil
+}
 
 func (f *fakeRT) Logs(_ context.Context, id string, tail int, follow bool) (<-chan runtime.LogLine, error) {
 	ch := make(chan runtime.LogLine, 2)
@@ -102,7 +110,9 @@ type harness struct {
 	cookie string
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T) *harness { return newHarnessWith(t, true) }
+
+func newHarnessWith(t *testing.T, enableShell bool) *harness {
 	t.Helper()
 	box, _ := secrets.NewBox(bytes.Repeat([]byte{9}, 32))
 	st, err := store.Open(filepath.Join(t.TempDir(), "api.db"), box)
@@ -119,7 +129,7 @@ func newHarness(t *testing.T) *harness {
 		AdminDomain: adminDomain, AdminUpstream: "127.0.0.1:8080",
 		Health: healthyProber{}, HealthTimeout: time.Second, HealthInterval: time.Millisecond,
 	}
-	s := &Server{Store: st, Deployer: d, AdminDomain: adminDomain, Log: log, WriteTimeout: time.Minute}
+	s := &Server{Store: st, Deployer: d, AdminDomain: adminDomain, Log: log, WriteTimeout: time.Minute, EnableShell: enableShell}
 	return &harness{t: t, app: s.App(), st: st, rt: rt}
 }
 

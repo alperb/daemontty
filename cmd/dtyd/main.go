@@ -144,7 +144,7 @@ func serve(ctx context.Context, cmd *cli.Command) error {
 
 	srv := &api.Server{
 		Store: st, Deployer: d, AdminDomain: cfg.DomainAdmin, Log: log,
-		WriteTimeout: d.Timeout + DURATION_WRITE_MARGIN,
+		WriteTimeout: d.Timeout + DURATION_WRITE_MARGIN, EnableShell: cfg.EnableWebShell,
 	}
 	log.Info("dtyd starting", "version", version, "listen", cfg.HostListen, "admin", "https://"+cfg.DomainAdmin)
 	err = srv.App().Listen(cfg.HostListen, fiber.ListenConfig{DisableStartupMessage: true, GracefulContext: ctx})

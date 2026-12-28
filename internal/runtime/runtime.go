@@ -59,4 +59,5 @@ type Runtime interface {
 	RemoveImage(ctx context.Context, id string) error
 	// The channel closes when the logs end, or when ctx is done while following.
 	Logs(ctx context.Context, id string, tail int, follow bool) (<-chan LogLine, error)
+	Exec(ctx context.Context, id string, cmd []string, cols, rows uint) (ExecSession, error)
 }

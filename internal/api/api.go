@@ -11,6 +11,7 @@ import (
 	"github.com/alperb/daemontty/internal/deploy"
 	"github.com/alperb/daemontty/internal/store"
 	"github.com/alperb/daemontty/web"
+	"github.com/gofiber/contrib/v3/websocket"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/static"
@@ -30,6 +31,8 @@ type Server struct {
 	Log         *slog.Logger
 	// Must exceed the deploy timeout: deploy requests block until the deploy ends.
 	WriteTimeout time.Duration
+	// When false the shell route is not registered at all (ADR 0025).
+	EnableShell bool
 
 	limiter *loginLimiter
 }
@@ -70,6 +73,12 @@ func (s *Server) App() *fiber.App {
 	app.Post("/api/apps/:name/restart", admin, s.loadApp, s.restart)
 	app.Get("/api/audit", admin, s.listAudit)
 	app.Get("/api/apps/:name/logs", admin, s.loadApp, s.streamAppLogs)
+	if s.EnableShell {
+		// Browsers send cookies on cross-site WebSocket upgrades, so the
+		// origin allow-list is what stops another site opening a shell.
+		app.Get("/api/apps/:name/shell", admin, s.loadApp, s.prepareShell,
+			websocket.New(s.shell, websocket.Config{Origins: []string{"https://" + s.AdminDomain}}))
+	}
 
 	app.Post("/api/apps/:name/deploy", s.tokenOrAdmin, s.deploy)
 	app.Post("/api/apps/:name/rollback", s.tokenOrAdmin, s.rollback)
