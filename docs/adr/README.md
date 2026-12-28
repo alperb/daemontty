@@ -51,3 +51,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0034](./0034-log-streaming.md) | Live logs over Server-Sent Events | Accepted |
 | [0035](./0035-web-shell.md) | Web shell over WebSocket | Accepted |
 | [0036](./0036-releases.md) | Releases: checksummed builds, dty image | Accepted |
+| [0037](./0037-installer.md) | One-command installer | Accepted |
