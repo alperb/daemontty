@@ -1,6 +1,6 @@
 # 0016. Config names say what kind of value they hold
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by 0031, 0035)
 - **Date:** 2026-12-28
 
 ## Context

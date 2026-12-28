@@ -31,7 +31,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0013](./0013-registry-credentials.md) | Registry credentials per app | Accepted |
 | [0014](./0014-comment-policy.md) | Comments only carry missing context | Accepted |
 | [0015](./0015-migrations.md) | SQL migrations + migrate package | Accepted |
-| [0016](./0016-config-naming.md) | Kind-first config names | Accepted |
+| [0016](./0016-config-naming.md) | Kind-first config names | Accepted (amended by 0031, 0035) |
 | [0017](./0017-named-constants.md) | Named constants, SCREAMING_SNAKE | Accepted |
 | [0018](./0018-ci-required-tests.md) | CI tests gate merges to main | Accepted |
 | [0019](./0019-fiber-http-server.md) | Fiber v3 HTTP server | Accepted (amended by 0034) |
@@ -49,3 +49,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0032](./0032-web-dashboard.md) | Web UI is a full admin dashboard | Accepted |
 | [0033](./0033-audit-log.md) | Append-only audit log | Accepted |
 | [0034](./0034-log-streaming.md) | Live logs over Server-Sent Events | Accepted |
+| [0035](./0035-web-shell.md) | Web shell over WebSocket | Accepted |

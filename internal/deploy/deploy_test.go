@@ -104,6 +104,10 @@ func (f *fakeRT) Logs(ctx context.Context, id string, tail int, follow bool) (<-
 	return ch, nil
 }
 
+func (f *fakeRT) Exec(ctx context.Context, id string, cmd []string, cols, rows uint) (runtime.ExecSession, error) {
+	return nil, runtime.ErrNotFound
+}
+
 func (f *fakeRT) RemoveImage(ctx context.Context, id string) error {
 	f.mu.Lock()
 	for _, c := range f.containers {

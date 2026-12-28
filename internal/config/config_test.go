@@ -44,6 +44,16 @@ func TestDefaultsEnvAndFlagPrecedence(t *testing.T) {
 	}
 }
 
+func TestWebShellSwitch(t *testing.T) {
+	if !parse(t).EnableWebShell {
+		t.Fatal("web shell must be on by default (ADR 0025)")
+	}
+	t.Setenv("DTY_ENABLE_WEB_SHELL", "false")
+	if parse(t).EnableWebShell {
+		t.Fatal("DTY_ENABLE_WEB_SHELL=false did not turn the shell off")
+	}
+}
+
 func TestMalformedEnvDurationIsAnError(t *testing.T) {
 	t.Setenv("DTY_DURATION_DEPLOY_TIMEOUT", "ten minutes")
 	cmd := &cli.Command{Name: "serve", Flags: ServeFlags(), Action: func(context.Context, *cli.Command) error { return nil }}

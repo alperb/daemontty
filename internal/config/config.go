@@ -30,6 +30,7 @@ const (
 	FLAG_DURATION_HEALTH_TIMEOUT  = "duration-health-timeout"
 	FLAG_DURATION_HEALTH_INTERVAL = "duration-health-interval"
 	FLAG_COUNT_IMAGES_KEPT        = "count-images-kept"
+	FLAG_ENABLE_WEB_SHELL         = "enable-web-shell"
 
 	DEFAULT_PATH_DATA_DIR            = "/var/lib/daemontty"
 	DEFAULT_HOST_LISTEN              = "127.0.0.1:8080"
@@ -58,6 +59,7 @@ type Config struct {
 	DurationHealthTimeout  time.Duration
 	DurationHealthInterval time.Duration
 	CountImagesKept        int
+	EnableWebShell         bool
 }
 
 func (c Config) PathDatabase() string { return filepath.Join(c.PathDataDir, NAME_FILE_DATABASE) }
@@ -102,6 +104,11 @@ func ServeFlags() []cli.Flag {
 			Usage:   "per app, keep the images of this many recent successful deploys so rollback needs no registry",
 			Sources: cli.EnvVars(envName(FLAG_COUNT_IMAGES_KEPT)),
 		},
+		&cli.BoolFlag{
+			Name: FLAG_ENABLE_WEB_SHELL, Value: true,
+			Usage:   "allow the admin to open a shell in app containers (audited); false removes the route",
+			Sources: cli.EnvVars(envName(FLAG_ENABLE_WEB_SHELL)),
+		},
 	}
 }
 
@@ -122,6 +129,7 @@ func FromCommand(cmd *cli.Command) *Config {
 		DurationHealthTimeout:  cmd.Duration(FLAG_DURATION_HEALTH_TIMEOUT),
 		DurationHealthInterval: cmd.Duration(FLAG_DURATION_HEALTH_INTERVAL),
 		CountImagesKept:        int(cmd.Int(FLAG_COUNT_IMAGES_KEPT)),
+		EnableWebShell:         cmd.Bool(FLAG_ENABLE_WEB_SHELL),
 	}
 }
 
