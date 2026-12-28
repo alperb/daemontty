@@ -1,6 +1,6 @@
 # 0012. Deploy pipeline: start new, switch, then retire old
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by 0026)
 - **Date:** 2026-12-27
 
 ## Context

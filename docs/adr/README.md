@@ -27,7 +27,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0009](./0009-dty-short-name.md) | "dty" short name in identifiers | Accepted |
 | [0010](./0010-caddy-routing.md) | Caddy routing, loopback ports | Accepted |
 | [0011](./0011-docker-client.md) | Docker via moby client | Accepted |
-| [0012](./0012-deploy-pipeline.md) | Deploy pipeline | Accepted |
+| [0012](./0012-deploy-pipeline.md) | Deploy pipeline | Accepted (amended by 0026) |
 | [0013](./0013-registry-credentials.md) | Registry credentials per app | Accepted |
 | [0014](./0014-comment-policy.md) | Comments only carry missing context | Accepted |
 | [0015](./0015-migrations.md) | SQL migrations + migrate package | Accepted |
@@ -41,3 +41,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0023](./0023-urfave-cli.md) | urfave/cli for commands and flags | Accepted |
 | [0024](./0024-api-file-per-resource.md) | One file per API resource | Accepted |
 | [0025](./0025-web-shell-default-on.md) | Web shell enabled by default | Accepted |
+| [0026](./0026-health-check-gate.md) | Health-check gate before switch | Accepted |

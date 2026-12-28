@@ -20,6 +20,7 @@ import (
 
 	"github.com/alperb/daemontty/internal/caddy"
 	"github.com/alperb/daemontty/internal/deploy"
+	"github.com/alperb/daemontty/internal/health"
 	"github.com/alperb/daemontty/internal/runtime"
 	"github.com/alperb/daemontty/internal/secrets"
 	"github.com/alperb/daemontty/internal/store"
@@ -63,6 +64,10 @@ func (f *fakeRT) Remove(_ context.Context, id string) error {
 
 func (f *fakeRT) Restart(context.Context, string) error { return nil }
 
+type healthyProber struct{}
+
+func (healthyProber) Probe(context.Context, health.Target) (string, error) { return "ok", nil }
+
 type nopProxy struct{}
 
 func (nopProxy) Load(context.Context, []byte, bool) error { return nil }
@@ -96,7 +101,7 @@ func newHarness(t *testing.T) *harness {
 	d := &deploy.Deployer{
 		Store: st, RT: rt, Proxy: nopProxy{}, Caddy: caddy.Options{}, Timeout: 10 * time.Second, Log: log,
 		AdminDomain: adminDomain, AdminUpstream: "127.0.0.1:8080",
-		StartupGrace: time.Millisecond, PollInterval: time.Millisecond,
+		Health: healthyProber{}, HealthTimeout: time.Second, HealthInterval: time.Millisecond,
 	}
 	s := &Server{Store: st, Deployer: d, AdminDomain: adminDomain, Log: log, WriteTimeout: time.Minute}
 	return &harness{t: t, app: s.App(), st: st, rt: rt}

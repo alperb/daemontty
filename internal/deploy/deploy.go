@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alperb/daemontty/internal/caddy"
+	"github.com/alperb/daemontty/internal/health"
 	"github.com/alperb/daemontty/internal/runtime"
 	"github.com/alperb/daemontty/internal/store"
 )
@@ -24,6 +25,9 @@ const (
 	FORMAT_LOG_TIME           = "15:04:05"
 	LENGTH_CONTAINER_ID_SHORT = 12
 	DURATION_RECORD_RESULT    = 10 * time.Second
+	// Several passes in a row, so an app that answers once and then crashes
+	// never receives traffic.
+	COUNT_HEALTHY_PROBES = 3
 )
 
 type Proxy interface {
@@ -42,9 +46,9 @@ type Deployer struct {
 	AdminDomain   string
 	AdminUpstream string
 
-	// Stand-in for the HTTP health check until Milestone 2.
-	StartupGrace time.Duration
-	PollInterval time.Duration
+	Health         health.Prober
+	HealthTimeout  time.Duration
+	HealthInterval time.Duration
 
 	locksMu sync.Mutex
 	locks   map[int64]chan struct{}
@@ -210,11 +214,10 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 	}
 	log.printf("container %s started", shortID(newID))
 
-	c, err := d.waitRunning(ctx, newID, app.Port)
+	c, err := d.waitHealthy(ctx, app, newID, log)
 	if err != nil {
 		return fail(err)
 	}
-	log.printf("container running, published on %s:%d", HOST_UPSTREAM, c.HostPort)
 
 	// Switch traffic first, then commit: if Caddy rejects the config the
 	// database still points at the old container and nothing changed.
@@ -256,30 +259,49 @@ func (d *Deployer) finish(dep store.Deploy, status store.DeployStatus, errMsg st
 	return final
 }
 
-func (d *Deployer) waitRunning(ctx context.Context, id string, port int) (runtime.Container, error) {
-	deadline := time.Now().Add(d.StartupGrace)
+func (d *Deployer) waitHealthy(ctx context.Context, app store.App, id string, log *logBuf) (runtime.Container, error) {
+	check := "tcp connect"
+	if app.HealthPath != "" {
+		check = "GET " + app.HealthPath
+	}
+	log.printf("health check: %s, %d passes in a row within %s", check, COUNT_HEALTHY_PROBES, d.HealthTimeout)
+	deadline := time.Now().Add(d.HealthTimeout)
+	passes := 0
+	lastErr := errors.New("container port is not published yet")
 	for {
 		c, err := d.RT.Inspect(ctx, id)
 		if err != nil {
 			return c, fmt.Errorf("inspect new container: %w", err)
 		}
 		// The unless-stopped policy restarts a crashing container, so a restart
-		// during the grace period is a crash even if it is momentarily up.
+		// is a crash even if the container is momentarily up again.
 		if !c.Running || c.Restarts > 0 {
 			return c, errors.New("new container exited during startup (check the app logs)")
 		}
-		// Docker fills in port bindings shortly after start, so a missing
-		// port only counts as a failure once the grace period is over.
-		if !time.Now().Before(deadline) {
-			if c.HostPort == 0 {
-				return c, fmt.Errorf("container port %d is not published", port)
+		if c.HostPort != 0 {
+			desc, err := d.Health.Probe(ctx, health.Target{Host: HOST_UPSTREAM, Port: c.HostPort, Path: app.HealthPath, Domain: app.Domain})
+			switch {
+			case err == nil:
+				passes++
+				if passes == COUNT_HEALTHY_PROBES {
+					log.printf("healthy: %s (published on %s:%d)", desc, HOST_UPSTREAM, c.HostPort)
+					return c, nil
+				}
+			case err.Error() != lastErr.Error():
+				passes = 0
+				lastErr = err
+				log.printf("not healthy yet: %v", err)
+			default:
+				passes = 0
 			}
-			return c, nil
+		}
+		if !time.Now().Before(deadline) {
+			return c, fmt.Errorf("health check failed after %s: %v", d.HealthTimeout, lastErr)
 		}
 		select {
 		case <-ctx.Done():
 			return c, ctx.Err()
-		case <-time.After(d.PollInterval):
+		case <-time.After(d.HealthInterval):
 		}
 	}
 }

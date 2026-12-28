@@ -19,22 +19,26 @@ const (
 	NAME_FILE_DATABASE = "daemontty.db"
 	NAME_FILE_KEY      = "secret.key"
 
-	FLAG_PATH_DATA_DIR           = "path-data-dir"
-	FLAG_HOST_LISTEN             = "host-listen"
-	FLAG_DOMAIN_ADMIN            = "domain-admin"
-	FLAG_URL_CADDY_ADMIN         = "url-caddy-admin"
-	FLAG_HOST_CADDY_LISTEN       = "host-caddy-listen"
-	FLAG_EMAIL_ACME              = "email-acme"
-	FLAG_PATH_DOCKER_SOCKET      = "path-docker-socket"
-	FLAG_DURATION_DEPLOY_TIMEOUT = "duration-deploy-timeout"
+	FLAG_PATH_DATA_DIR            = "path-data-dir"
+	FLAG_HOST_LISTEN              = "host-listen"
+	FLAG_DOMAIN_ADMIN             = "domain-admin"
+	FLAG_URL_CADDY_ADMIN          = "url-caddy-admin"
+	FLAG_HOST_CADDY_LISTEN        = "host-caddy-listen"
+	FLAG_EMAIL_ACME               = "email-acme"
+	FLAG_PATH_DOCKER_SOCKET       = "path-docker-socket"
+	FLAG_DURATION_DEPLOY_TIMEOUT  = "duration-deploy-timeout"
+	FLAG_DURATION_HEALTH_TIMEOUT  = "duration-health-timeout"
+	FLAG_DURATION_HEALTH_INTERVAL = "duration-health-interval"
 
-	DEFAULT_PATH_DATA_DIR      = "/var/lib/daemontty"
-	DEFAULT_HOST_LISTEN        = "127.0.0.1:8080"
-	DEFAULT_URL_CADDY_ADMIN    = "http://127.0.0.1:2019"
-	DEFAULT_HOST_CADDY_LISTEN  = ":443"
-	DEFAULT_PATH_DOCKER_SOCKET = "/var/run/docker.sock"
-	DEFAULT_DURATION_DEPLOY    = 10 * time.Minute
-	MINIMUM_DURATION_DEPLOY    = 10 * time.Second
+	DEFAULT_PATH_DATA_DIR            = "/var/lib/daemontty"
+	DEFAULT_HOST_LISTEN              = "127.0.0.1:8080"
+	DEFAULT_URL_CADDY_ADMIN          = "http://127.0.0.1:2019"
+	DEFAULT_HOST_CADDY_LISTEN        = ":443"
+	DEFAULT_PATH_DOCKER_SOCKET       = "/var/run/docker.sock"
+	DEFAULT_DURATION_DEPLOY          = 10 * time.Minute
+	MINIMUM_DURATION_DEPLOY          = 10 * time.Second
+	DEFAULT_DURATION_HEALTH_TIMEOUT  = time.Minute
+	DEFAULT_DURATION_HEALTH_INTERVAL = time.Second
 )
 
 type Config struct {
@@ -47,6 +51,9 @@ type Config struct {
 	EmailACME             string
 	PathDockerSocket      string
 	DurationDeployTimeout time.Duration
+	// Must fit inside DurationDeployTimeout together with the image pull.
+	DurationHealthTimeout  time.Duration
+	DurationHealthInterval time.Duration
 }
 
 func (c Config) PathDatabase() string { return filepath.Join(c.PathDataDir, NAME_FILE_DATABASE) }
@@ -83,24 +90,28 @@ func ServeFlags() []cli.Flag {
 		stringFlag(FLAG_HOST_CADDY_LISTEN, DEFAULT_HOST_CADDY_LISTEN, "host:port Caddy's HTTPS server listens on"),
 		stringFlag(FLAG_EMAIL_ACME, "", "email for the Let's Encrypt account (optional)"),
 		stringFlag(FLAG_PATH_DOCKER_SOCKET, DEFAULT_PATH_DOCKER_SOCKET, "path of the Docker engine's unix socket"),
-		&cli.DurationFlag{
-			Name: FLAG_DURATION_DEPLOY_TIMEOUT, Value: DEFAULT_DURATION_DEPLOY,
-			Usage:   "maximum duration of one deploy, e.g. 10m",
-			Sources: cli.EnvVars(envName(FLAG_DURATION_DEPLOY_TIMEOUT)),
-		},
+		durationFlag(FLAG_DURATION_DEPLOY_TIMEOUT, DEFAULT_DURATION_DEPLOY, "maximum duration of one deploy, e.g. 10m"),
+		durationFlag(FLAG_DURATION_HEALTH_TIMEOUT, DEFAULT_DURATION_HEALTH_TIMEOUT, "how long a new container may take to become healthy before the deploy fails"),
+		durationFlag(FLAG_DURATION_HEALTH_INTERVAL, DEFAULT_DURATION_HEALTH_INTERVAL, "pause between health probes"),
 	}
+}
+
+func durationFlag(name string, value time.Duration, usage string) *cli.DurationFlag {
+	return &cli.DurationFlag{Name: name, Value: value, Usage: usage, Sources: cli.EnvVars(envName(name))}
 }
 
 func FromCommand(cmd *cli.Command) *Config {
 	return &Config{
-		PathDataDir:           cmd.String(FLAG_PATH_DATA_DIR),
-		HostListen:            cmd.String(FLAG_HOST_LISTEN),
-		DomainAdmin:           cmd.String(FLAG_DOMAIN_ADMIN),
-		URLCaddyAdmin:         cmd.String(FLAG_URL_CADDY_ADMIN),
-		HostCaddyListen:       cmd.String(FLAG_HOST_CADDY_LISTEN),
-		EmailACME:             cmd.String(FLAG_EMAIL_ACME),
-		PathDockerSocket:      cmd.String(FLAG_PATH_DOCKER_SOCKET),
-		DurationDeployTimeout: cmd.Duration(FLAG_DURATION_DEPLOY_TIMEOUT),
+		PathDataDir:            cmd.String(FLAG_PATH_DATA_DIR),
+		HostListen:             cmd.String(FLAG_HOST_LISTEN),
+		DomainAdmin:            cmd.String(FLAG_DOMAIN_ADMIN),
+		URLCaddyAdmin:          cmd.String(FLAG_URL_CADDY_ADMIN),
+		HostCaddyListen:        cmd.String(FLAG_HOST_CADDY_LISTEN),
+		EmailACME:              cmd.String(FLAG_EMAIL_ACME),
+		PathDockerSocket:       cmd.String(FLAG_PATH_DOCKER_SOCKET),
+		DurationDeployTimeout:  cmd.Duration(FLAG_DURATION_DEPLOY_TIMEOUT),
+		DurationHealthTimeout:  cmd.Duration(FLAG_DURATION_HEALTH_TIMEOUT),
+		DurationHealthInterval: cmd.Duration(FLAG_DURATION_HEALTH_INTERVAL),
 	}
 }
 
@@ -116,6 +127,15 @@ func (c Config) ValidateServe() error {
 	}
 	if c.DurationDeployTimeout < MINIMUM_DURATION_DEPLOY {
 		return fmt.Errorf("deploy timeout must be at least %s", MINIMUM_DURATION_DEPLOY)
+	}
+	if c.DurationHealthInterval <= 0 {
+		return errors.New("health interval must be positive")
+	}
+	if c.DurationHealthTimeout < c.DurationHealthInterval {
+		return errors.New("health timeout must be at least one health interval")
+	}
+	if c.DurationHealthTimeout >= c.DurationDeployTimeout {
+		return fmt.Errorf("health timeout (%s) must be shorter than the deploy timeout (%s)", c.DurationHealthTimeout, c.DurationDeployTimeout)
 	}
 	return nil
 }
