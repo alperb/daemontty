@@ -1,3 +1,5 @@
+// Package store is the only boundary to the database: callers see these
+// methods and domain types, never the sqlc-generated code in store/db (ADR 0027).
 package store
 
 import (
@@ -6,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/alperb/daemontty/internal/migrate"
 	"github.com/alperb/daemontty/internal/secrets"
+	"github.com/alperb/daemontty/internal/store/db"
 	"github.com/alperb/daemontty/migrations"
 
 	_ "modernc.org/sqlite" // cgo-free, keeps the binary static (ADR 0003)
@@ -19,6 +24,8 @@ import (
 const (
 	NAME_DRIVER           = "sqlite"
 	DURATION_BUSY_TIMEOUT = 5 * time.Second
+
+	ERROR_INTERRUPTED = "interrupted: daemon restarted during deploy"
 )
 
 var (
@@ -28,6 +35,7 @@ var (
 
 type Store struct {
 	db  *sql.DB
+	q   *db.Queries
 	box *secrets.Box
 	now func() time.Time
 }
@@ -35,76 +43,95 @@ type Store struct {
 func Open(path string, box *secrets.Box) (*Store, error) {
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(%d)&_pragma=synchronous(NORMAL)",
 		path, DURATION_BUSY_TIMEOUT.Milliseconds())
-	db, err := sql.Open(NAME_DRIVER, dsn)
+	conn, err := sql.Open(NAME_DRIVER, dsn)
 	if err != nil {
 		return nil, err
 	}
 	// One writer at a time is how SQLite works anyway; a single connection
 	// removes SQLITE_BUSY surprises for this low-traffic daemon.
-	db.SetMaxOpenConns(1)
-	if _, err := migrate.Apply(context.Background(), db, migrations.FS); err != nil {
-		db.Close()
+	conn.SetMaxOpenConns(1)
+	if _, err := migrate.Apply(context.Background(), conn, migrations.FS); err != nil {
+		conn.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	return &Store{db: db, box: box, now: time.Now}, nil
+	return &Store{db: conn, q: db.New(conn), box: box, now: time.Now}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) unix() int64 { return s.now().Unix() }
+
+func notFound(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
 
 func isUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
+func nullInt(v *int64) sql.NullInt64 {
+	if v == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: *v, Valid: true}
+}
+
+func intPtr(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Int64
+}
+
+func timeOf(unix int64) time.Time { return time.Unix(unix, 0).UTC() }
+
+func timePtr(n sql.NullInt64) *time.Time {
+	if !n.Valid {
+		return nil
+	}
+	t := timeOf(n.Int64)
+	return &t
+}
+
 func (s *Store) SetAdminPassword(ctx context.Context, hash string) error {
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO admin (id, password_hash, updated_at) VALUES (1, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET password_hash = excluded.password_hash, updated_at = excluded.updated_at`,
-		hash, s.now().Unix())
-	if err != nil {
+	if err := s.q.UpsertAdminPassword(ctx, db.UpsertAdminPasswordParams{PasswordHash: hash, UpdatedAt: s.unix()}); err != nil {
 		return err
 	}
 	// Changing the password logs out every session.
-	_, err = s.db.ExecContext(ctx, `DELETE FROM sessions`)
-	return err
+	return s.q.DeleteAllSessions(ctx)
 }
 
 // Returns ErrNotFound until set-password has been run.
 func (s *Store) AdminPasswordHash(ctx context.Context) (string, error) {
-	var h string
-	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM admin WHERE id = 1`).Scan(&h)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return h, err
+	h, err := s.q.AdminPasswordHash(ctx)
+	return h, notFound(err)
 }
 
 func (s *Store) CreateSession(ctx context.Context, tokenHash string, ttl time.Duration) error {
 	now := s.now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)`,
-		tokenHash, now.Unix(), now.Add(ttl).Unix())
-	return err
+	return s.q.CreateSession(ctx, db.CreateSessionParams{TokenHash: tokenHash, CreatedAt: now.Unix(), ExpiresAt: now.Add(ttl).Unix()})
 }
 
 func (s *Store) ValidSession(ctx context.Context, tokenHash string) (bool, error) {
-	var exp int64
-	err := s.db.QueryRowContext(ctx, `SELECT expires_at FROM sessions WHERE token_hash = ?`, tokenHash).Scan(&exp)
+	exp, err := s.q.SessionExpiry(ctx, tokenHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return s.now().Unix() < exp, nil
+	return s.unix() < exp, nil
 }
 
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, tokenHash)
-	return err
+	return s.q.DeleteSession(ctx, tokenHash)
 }
 
 func (s *Store) PruneSessions(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, s.now().Unix())
-	return err
+	return s.q.PruneSessions(ctx, s.unix())
 }
 
 type App struct {
@@ -120,66 +147,51 @@ type App struct {
 	UpdatedAt       time.Time `json:"updated_at"`
 }
 
-const appCols = `id, name, domain, port, health_path, registry_user, registry_pass IS NOT NULL, current_deploy_id, created_at, updated_at`
-
-func scanApp(row interface{ Scan(...any) error }) (App, error) {
-	var a App
-	var cur sql.NullInt64
-	var created, updated int64
-	err := row.Scan(&a.ID, &a.Name, &a.Domain, &a.Port, &a.HealthPath, &a.RegistryUser, &a.HasRegistryPass, &cur, &created, &updated)
-	if errors.Is(err, sql.ErrNoRows) {
-		return a, ErrNotFound
+func appFromRow(r db.App) App {
+	return App{
+		ID: r.ID, Name: r.Name, Domain: r.Domain, Port: int(r.Port), HealthPath: r.HealthPath,
+		RegistryUser: r.RegistryUser, HasRegistryPass: r.RegistryPass != nil,
+		CurrentDeployID: intPtr(r.CurrentDeployID), CreatedAt: timeOf(r.CreatedAt), UpdatedAt: timeOf(r.UpdatedAt),
 	}
-	if cur.Valid {
-		a.CurrentDeployID = &cur.Int64
-	}
-	a.CreatedAt, a.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
-	return a, err
 }
 
 func (s *Store) CreateApp(ctx context.Context, a App) (App, error) {
-	now := s.now().Unix()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO apps (name, domain, port, health_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		a.Name, a.Domain, a.Port, a.HealthPath, now, now)
+	id, err := s.q.CreateApp(ctx, db.CreateAppParams{Name: a.Name, Domain: a.Domain, Port: int64(a.Port), HealthPath: a.HealthPath, Now: s.unix()})
 	if isUnique(err) {
 		return App{}, ErrConflict
 	}
 	if err != nil {
 		return App{}, err
 	}
-	id, _ := res.LastInsertId()
-	return s.appBy(ctx, "id", id)
-}
-
-func (s *Store) appBy(ctx context.Context, col string, v any) (App, error) {
-	return scanApp(s.db.QueryRowContext(ctx, `SELECT `+appCols+` FROM apps WHERE `+col+` = ?`, v))
+	return s.AppByID(ctx, id)
 }
 
 func (s *Store) AppByName(ctx context.Context, name string) (App, error) {
-	return s.appBy(ctx, "name", name)
+	r, err := s.q.AppByName(ctx, name)
+	return appFromRow(r), notFound(err)
 }
-func (s *Store) AppByID(ctx context.Context, id int64) (App, error) { return s.appBy(ctx, "id", id) }
+
+func (s *Store) AppByID(ctx context.Context, id int64) (App, error) {
+	r, err := s.q.AppByID(ctx, id)
+	return appFromRow(r), notFound(err)
+}
 
 func (s *Store) ListApps(ctx context.Context) ([]App, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+appCols+` FROM apps ORDER BY name`)
+	rows, err := s.q.ListApps(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	apps := []App{}
-	for rows.Next() {
-		a, err := scanApp(rows)
-		if err != nil {
-			return nil, err
-		}
-		apps = append(apps, a)
+	apps := make([]App, 0, len(rows))
+	for _, r := range rows {
+		apps = append(apps, appFromRow(r))
 	}
-	return apps, rows.Err()
+	return apps, nil
 }
 
 func (s *Store) UpdateApp(ctx context.Context, a App) (App, error) {
-	_, err := s.db.ExecContext(ctx, `UPDATE apps SET domain = ?, port = ?, health_path = ?, updated_at = ? WHERE id = ?`,
-		a.Domain, a.Port, a.HealthPath, s.now().Unix(), a.ID)
+	err := s.q.UpdateAppSettings(ctx, db.UpdateAppSettingsParams{
+		ID: a.ID, Domain: a.Domain, Port: int64(a.Port), HealthPath: a.HealthPath, UpdatedAt: s.unix(),
+	})
 	if isUnique(err) {
 		return App{}, ErrConflict
 	}
@@ -192,40 +204,35 @@ func (s *Store) UpdateApp(ctx context.Context, a App) (App, error) {
 func (s *Store) DeleteApp(ctx context.Context, id int64) error {
 	// current_deploy_id references deploys, which cascade from apps; clear it
 	// first so the delete order inside SQLite does not matter.
-	if _, err := s.db.ExecContext(ctx, `UPDATE apps SET current_deploy_id = NULL WHERE id = ?`, id); err != nil {
+	if err := s.q.ClearCurrentDeploy(ctx, id); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM apps WHERE id = ?`, id)
-	return err
+	return s.q.DeleteApp(ctx, id)
 }
 
 func (s *Store) SetCurrentDeploy(ctx context.Context, appID, deployID int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE apps SET current_deploy_id = ?, updated_at = ? WHERE id = ?`, deployID, s.now().Unix(), appID)
-	return err
+	return s.q.SetCurrentDeploy(ctx, db.SetCurrentDeployParams{ID: appID, DeployID: nullInt(&deployID), UpdatedAt: s.unix()})
 }
 
 func registryAAD(appID int64) []byte { return fmt.Appendf(nil, "registry:%d", appID) }
 
 // An empty user clears the credentials.
 func (s *Store) SetRegistryAuth(ctx context.Context, appID int64, user, pass string) error {
-	if user == "" {
-		_, err := s.db.ExecContext(ctx, `UPDATE apps SET registry_user = '', registry_pass = NULL, updated_at = ? WHERE id = ?`, s.now().Unix(), appID)
-		return err
+	var sealed []byte
+	if user != "" {
+		sealed = s.box.Seal([]byte(pass), registryAAD(appID))
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE apps SET registry_user = ?, registry_pass = ?, updated_at = ? WHERE id = ?`,
-		user, s.box.Seal([]byte(pass), registryAAD(appID)), s.now().Unix(), appID)
-	return err
+	return s.q.SetRegistryAuth(ctx, db.SetRegistryAuthParams{ID: appID, RegistryUser: user, RegistryPass: sealed, UpdatedAt: s.unix()})
 }
 
 // An empty user means no credentials are configured.
 func (s *Store) RegistryAuth(ctx context.Context, appID int64) (user, pass string, err error) {
-	var blob []byte
-	err = s.db.QueryRowContext(ctx, `SELECT registry_user, registry_pass FROM apps WHERE id = ?`, appID).Scan(&user, &blob)
-	if err != nil || user == "" {
+	r, err := s.q.RegistryAuth(ctx, appID)
+	if err != nil || r.RegistryUser == "" {
 		return "", "", err
 	}
-	p, err := s.box.Open(blob, registryAAD(appID))
-	return user, string(p), err
+	p, err := s.box.Open(r.RegistryPass, registryAAD(appID))
+	return r.RegistryUser, string(p), err
 }
 
 func envAAD(appID int64, key string) []byte { return fmt.Appendf(nil, "env:%d:%s", appID, key) }
@@ -236,41 +243,35 @@ func (s *Store) ReplaceEnv(ctx context.Context, appID int64, vars map[string]str
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM env_vars WHERE app_id = ?`, appID); err != nil {
+	q := s.q.WithTx(tx)
+	if err := q.DeleteEnv(ctx, appID); err != nil {
 		return err
 	}
 	for k, v := range vars {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO env_vars (app_id, key, value) VALUES (?, ?, ?)`,
-			appID, k, s.box.Seal([]byte(v), envAAD(appID, k))); err != nil {
+		if err := q.InsertEnv(ctx, db.InsertEnvParams{AppID: appID, Key: k, Value: s.box.Seal([]byte(v), envAAD(appID, k))}); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE apps SET updated_at = ? WHERE id = ?`, s.now().Unix(), appID); err != nil {
+	if err := q.TouchApp(ctx, db.TouchAppParams{ID: appID, UpdatedAt: s.unix()}); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 func (s *Store) Env(ctx context.Context, appID int64) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM env_vars WHERE app_id = ?`, appID)
+	rows, err := s.q.ListEnv(ctx, appID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var k string
-		var blob []byte
-		if err := rows.Scan(&k, &blob); err != nil {
-			return nil, err
-		}
-		v, err := s.box.Open(blob, envAAD(appID, k))
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		v, err := s.box.Open(r.Value, envAAD(appID, r.Key))
 		if err != nil {
-			return nil, fmt.Errorf("decrypt env %s: %w", k, err)
+			return nil, fmt.Errorf("decrypt env %s: %w", r.Key, err)
 		}
-		out[k] = string(v)
+		out[r.Key] = string(v)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 type Token struct {
@@ -282,51 +283,41 @@ type Token struct {
 	RevokedAt  *time.Time `json:"revoked_at"`
 }
 
-func unixPtr(n sql.NullInt64) *time.Time {
-	if !n.Valid {
-		return nil
+func tokenFromRow(r db.Token) Token {
+	return Token{
+		ID: r.ID, AppID: r.AppID, Name: r.Name, CreatedAt: timeOf(r.CreatedAt),
+		LastUsedAt: timePtr(r.LastUsedAt), RevokedAt: timePtr(r.RevokedAt),
 	}
-	t := time.Unix(n.Int64, 0).UTC()
-	return &t
 }
 
 func (s *Store) CreateToken(ctx context.Context, appID int64, name, hash string) (Token, error) {
-	now := s.now().Unix()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO tokens (app_id, name, token_hash, created_at) VALUES (?, ?, ?, ?)`, appID, name, hash, now)
+	now := s.unix()
+	id, err := s.q.CreateToken(ctx, db.CreateTokenParams{AppID: appID, Name: name, TokenHash: hash, CreatedAt: now})
 	if err != nil {
 		return Token{}, err
 	}
-	id, _ := res.LastInsertId()
-	return Token{ID: id, AppID: appID, Name: name, CreatedAt: time.Unix(now, 0).UTC()}, nil
+	return Token{ID: id, AppID: appID, Name: name, CreatedAt: timeOf(now)}, nil
 }
 
 func (s *Store) ListTokens(ctx context.Context, appID int64) ([]Token, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, app_id, name, created_at, last_used_at, revoked_at FROM tokens WHERE app_id = ? ORDER BY id`, appID)
+	rows, err := s.q.ListTokens(ctx, appID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Token{}
-	for rows.Next() {
-		var t Token
-		var created int64
-		var used, revoked sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.AppID, &t.Name, &created, &used, &revoked); err != nil {
-			return nil, err
-		}
-		t.CreatedAt, t.LastUsedAt, t.RevokedAt = time.Unix(created, 0).UTC(), unixPtr(used), unixPtr(revoked)
-		out = append(out, t)
+	out := make([]Token, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, tokenFromRow(r))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Scoped to appID so a token id cannot be revoked through another app's URL.
 func (s *Store) RevokeToken(ctx context.Context, appID, tokenID int64) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE tokens SET revoked_at = ? WHERE id = ? AND app_id = ? AND revoked_at IS NULL`, s.now().Unix(), tokenID, appID)
+	n, err := s.q.RevokeToken(ctx, db.RevokeTokenParams{ID: tokenID, AppID: appID, RevokedAt: sql.NullInt64{Int64: s.unix(), Valid: true}})
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -334,16 +325,12 @@ func (s *Store) RevokeToken(ctx context.Context, appID, tokenID int64) error {
 
 // Revoked tokens never match. A match stamps last_used_at.
 func (s *Store) TokenByHash(ctx context.Context, hash string) (Token, error) {
-	var t Token
-	err := s.db.QueryRowContext(ctx, `SELECT id, app_id, name FROM tokens WHERE token_hash = ? AND revoked_at IS NULL`, hash).Scan(&t.ID, &t.AppID, &t.Name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return t, ErrNotFound
-	}
+	r, err := s.q.LiveTokenByHash(ctx, hash)
 	if err != nil {
-		return t, err
+		return Token{}, notFound(err)
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE tokens SET last_used_at = ? WHERE id = ?`, s.now().Unix(), t.ID)
-	return t, err
+	t := tokenFromRow(r)
+	return t, s.q.TouchToken(ctx, db.TouchTokenParams{ID: t.ID, LastUsedAt: sql.NullInt64{Int64: s.unix(), Valid: true}})
 }
 
 type DeployStatus string
@@ -372,94 +359,83 @@ type Deploy struct {
 
 func deployAAD(appID int64) []byte { return fmt.Appendf(nil, "deploy-env:%d", appID) }
 
-func (s *Store) CreateDeploy(ctx context.Context, d Deploy) (Deploy, error) {
-	var blob []byte
-	if len(d.EnvOverride) > 0 {
-		js, _ := json.Marshal(d.EnvOverride)
-		blob = s.box.Seal(js, deployAAD(d.AppID))
+func (s *Store) deployFromRow(r db.Deploy, withLog bool) (Deploy, error) {
+	d := Deploy{
+		ID: r.ID, AppID: r.AppID, Image: r.Image, Status: DeployStatus(r.Status), Trigger: r.Trigger,
+		TokenID: intPtr(r.TokenID), ContainerID: r.ContainerID, Error: r.Error,
+		CreatedAt: timeOf(r.CreatedAt), FinishedAt: timePtr(r.FinishedAt),
 	}
-	now := s.now().Unix()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO deploys (app_id, image, env_override, status, trigger, token_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		d.AppID, d.Image, blob, StatusRunning, d.Trigger, d.TokenID, now)
-	if err != nil {
-		return Deploy{}, err
+	if withLog {
+		d.Log = r.Log
 	}
-	d.ID, _ = res.LastInsertId()
-	d.Status = StatusRunning
-	d.CreatedAt = time.Unix(now, 0).UTC()
-	return d, nil
-}
-
-func (s *Store) SetDeployContainer(ctx context.Context, id int64, containerID string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE deploys SET container_id = ? WHERE id = ?`, containerID, id)
-	return err
-}
-
-func (s *Store) FinishDeploy(ctx context.Context, id int64, status DeployStatus, errMsg, log string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE deploys SET status = ?, error = ?, log = ?, finished_at = ? WHERE id = ?`,
-		status, errMsg, log, s.now().Unix(), id)
-	return err
-}
-
-const deployCols = `id, app_id, image, env_override, status, trigger, token_id, container_id, error, log, created_at, finished_at`
-
-func (s *Store) scanDeploy(row interface{ Scan(...any) error }, withLog bool) (Deploy, error) {
-	var d Deploy
-	var blob []byte
-	var tok, fin sql.NullInt64
-	var created int64
-	err := row.Scan(&d.ID, &d.AppID, &d.Image, &blob, &d.Status, &d.Trigger, &tok, &d.ContainerID, &d.Error, &d.Log, &created, &fin)
-	if errors.Is(err, sql.ErrNoRows) {
-		return d, ErrNotFound
-	}
-	if err != nil {
-		return d, err
-	}
-	if tok.Valid {
-		d.TokenID = &tok.Int64
-	}
-	d.CreatedAt, d.FinishedAt = time.Unix(created, 0).UTC(), unixPtr(fin)
-	if !withLog {
-		d.Log = ""
-	}
-	if blob != nil {
-		js, err := s.box.Open(blob, deployAAD(d.AppID))
+	if r.EnvOverride != nil {
+		js, err := s.box.Open(r.EnvOverride, deployAAD(r.AppID))
 		if err != nil {
 			return d, fmt.Errorf("decrypt deploy env: %w", err)
 		}
 		if err := json.Unmarshal(js, &d.EnvOverride); err != nil {
 			return d, err
 		}
-		for k := range d.EnvOverride {
-			d.EnvKeys = append(d.EnvKeys, k)
-		}
+		d.EnvKeys = slices.Sorted(maps.Keys(d.EnvOverride))
 	}
 	return d, nil
 }
 
+func (s *Store) CreateDeploy(ctx context.Context, d Deploy) (Deploy, error) {
+	var sealed []byte
+	if len(d.EnvOverride) > 0 {
+		js, _ := json.Marshal(d.EnvOverride)
+		sealed = s.box.Seal(js, deployAAD(d.AppID))
+	}
+	now := s.unix()
+	id, err := s.q.CreateDeploy(ctx, db.CreateDeployParams{
+		AppID: d.AppID, Image: d.Image, EnvOverride: sealed, Status: string(StatusRunning),
+		Trigger: d.Trigger, TokenID: nullInt(d.TokenID), CreatedAt: now,
+	})
+	if err != nil {
+		return Deploy{}, err
+	}
+	d.ID, d.Status, d.CreatedAt = id, StatusRunning, timeOf(now)
+	return d, nil
+}
+
+func (s *Store) SetDeployContainer(ctx context.Context, id int64, containerID string) error {
+	return s.q.SetDeployContainer(ctx, db.SetDeployContainerParams{ID: id, ContainerID: containerID})
+}
+
+func (s *Store) FinishDeploy(ctx context.Context, id int64, status DeployStatus, errMsg, log string) error {
+	return s.q.FinishDeploy(ctx, db.FinishDeployParams{
+		ID: id, Status: string(status), Error: errMsg, Log: log, FinishedAt: sql.NullInt64{Int64: s.unix(), Valid: true},
+	})
+}
+
 func (s *Store) DeployByID(ctx context.Context, appID, id int64) (Deploy, error) {
-	return s.scanDeploy(s.db.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = ? AND app_id = ?`, id, appID), true)
+	r, err := s.q.DeployByID(ctx, db.DeployByIDParams{ID: id, AppID: appID})
+	if err != nil {
+		return Deploy{}, notFound(err)
+	}
+	return s.deployFromRow(r, true)
 }
 
 func (s *Store) ListDeploys(ctx context.Context, appID int64, limit int) ([]Deploy, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE app_id = ? ORDER BY id DESC LIMIT ?`, appID, limit)
+	rows, err := s.q.ListDeploys(ctx, db.ListDeploysParams{AppID: appID, MaxRows: int64(limit)})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Deploy{}
-	for rows.Next() {
-		d, err := s.scanDeploy(rows, false)
+	out := make([]Deploy, 0, len(rows))
+	for _, r := range rows {
+		d, err := s.deployFromRow(r, false)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Store) MarkInterruptedDeploys(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE deploys SET status = ?, error = 'interrupted: daemon restarted during deploy', finished_at = ? WHERE status = ?`,
-		StatusFailed, s.now().Unix(), StatusRunning)
-	return err
+	return s.q.FailRunningDeploys(ctx, db.FailRunningDeploysParams{
+		FailedStatus: string(StatusFailed), RunningStatus: string(StatusRunning),
+		Error: ERROR_INTERRUPTED, FinishedAt: sql.NullInt64{Int64: s.unix(), Valid: true},
+	})
 }

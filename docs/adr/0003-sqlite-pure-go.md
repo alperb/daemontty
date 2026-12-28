@@ -1,6 +1,6 @@
 # 0003. SQLite via the pure-Go modernc driver
 
-- **Status:** Accepted (amended by 0015)
+- **Status:** Accepted (amended by 0015, 0027)
 - **Date:** 2026-12-27
 
 ## Context

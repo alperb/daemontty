@@ -28,7 +28,7 @@ Terminal-first deploy target for CI: the pipeline builds the image, DaemonTTY de
 - `internal/config`: flags with `DTY_*` env fallbacks.
 - `internal/secrets`: tokens, bcrypt, AES-GCM box.
 - `internal/validate`: input validation.
-- `internal/store`: SQLite queries.
+- `internal/store`: the only database boundary. Queries live in `internal/store/queries/*.sql`, and sqlc generates `internal/store/db`, which is never edited by hand. Regenerate with `go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0 generate` (ADR 0027).
 - `internal/migrate`: migration manager.
 - `migrations/`: numbered SQL files, embedded into the binary.
 - `web/`: embedded UI.

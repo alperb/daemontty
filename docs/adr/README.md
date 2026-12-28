@@ -18,7 +18,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 |---|---|---|
 | [0001](./0001-record-decisions.md) | Record decisions as ADRs | Accepted |
 | [0002](./0002-go-single-binary.md) | Go, single static binary | Accepted |
-| [0003](./0003-sqlite-pure-go.md) | SQLite via pure-Go driver | Accepted (amended by 0015) |
+| [0003](./0003-sqlite-pure-go.md) | SQLite via pure-Go driver | Accepted (amended by 0015, 0027) |
 | [0004](./0004-secrets-at-rest.md) | Secrets at rest | Accepted |
 | [0005](./0005-config-flags-and-env.md) | Config via flags and env | Accepted (amended by 0016, 0023) |
 | [0006](./0006-input-validation.md) | Input validation, never a shell | Accepted |
@@ -42,3 +42,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0024](./0024-api-file-per-resource.md) | One file per API resource | Accepted |
 | [0025](./0025-web-shell-default-on.md) | Web shell enabled by default | Accepted |
 | [0026](./0026-health-check-gate.md) | Health-check gate before switch | Accepted |
+| [0027](./0027-sqlc.md) | sqlc on SQLite, portable to Postgres | Accepted |
