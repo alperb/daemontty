@@ -24,7 +24,7 @@ Each setting is named **`<Kind><Subject>`**, where the kind tells the reader wha
 
 Kinds in use: `Path`, `Host` (host:port), `Domain`, `URL`, `Email`, `Duration`.
 
-The Docker setting is now a **socket path** rather than a free-form `DOCKER_HOST` URL. DaemonTTY is single-host by design, so a TCP Docker endpoint is out of scope. A path is easier to name and to validate (it must be absolute). The timeout is a **duration** (`10m`) rather than a bare number of seconds.
+The Docker setting is now a **socket path** rather than a free-form `DOCKER_HOST` URL. daemontty is single-host by design, so a TCP Docker endpoint is out of scope. A path is easier to name and to validate (it must be absolute). The timeout is a **duration** (`10m`) rather than a bare number of seconds.
 
 This amends [0005](./0005-config-flags-and-env.md): the mechanism (flags with `DTY_*` env fallbacks) is unchanged, and only the names change.
 

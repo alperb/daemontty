@@ -11,7 +11,7 @@ The hero use case deploys `$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA` from GitLab'
 
 - Each app can have **one set of registry credentials** (`registry_user` plus a password encrypted per [0004](./0004-secrets-at-rest.md)). The admin sets them once. They are sent with every pull for that app.
 - The recommended setup for GitLab is a **project deploy token with only the `read_registry` scope**. It is long-lived, read-only and scoped to one project. For GitHub, use a fine-grained PAT with `read:packages`.
-- **Registry credentials are per app only.** The deploy API never accepts credentials in the request body. In particular, GitLab's `CI_JOB_TOKEN` must not leave GitLab: CI sends DaemonTTY only the image reference and its deploy token.
+- **Registry credentials are per app only.** The deploy API never accepts credentials in the request body. In particular, GitLab's `CI_JOB_TOKEN` must not leave GitLab: CI sends daemontty only the image reference and its deploy token.
 
 ## Alternatives considered
 
@@ -21,5 +21,5 @@ The hero use case deploys `$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA` from GitLab'
 
 ## Consequences
 
-- One extra setup step per private app (create a deploy token in GitLab, paste it into DaemonTTY).
+- One extra setup step per private app (create a deploy token in GitLab, paste it into daemontty).
 - Public images need no setup.
