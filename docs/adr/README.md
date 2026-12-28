@@ -27,7 +27,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0009](./0009-dty-short-name.md) | "dty" short name in identifiers | Accepted (amended by 0029) |
 | [0010](./0010-caddy-routing.md) | Caddy routing, loopback ports | Accepted |
 | [0011](./0011-docker-client.md) | Docker via moby client | Accepted |
-| [0012](./0012-deploy-pipeline.md) | Deploy pipeline | Accepted (amended by 0026, 0028) |
+| [0012](./0012-deploy-pipeline.md) | Deploy pipeline | Accepted (amended by 0026, 0028, 0031) |
 | [0013](./0013-registry-credentials.md) | Registry credentials per app | Accepted |
 | [0014](./0014-comment-policy.md) | Comments only carry missing context | Accepted |
 | [0015](./0015-migrations.md) | SQL migrations + migrate package | Accepted |
@@ -45,3 +45,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0027](./0027-sqlc.md) | sqlc on SQLite, portable to Postgres | Accepted |
 | [0028](./0028-rollback.md) | Rollback: exact image and env | Accepted |
 | [0029](./0029-lowercase-name.md) | Product name is lowercase daemontty | Accepted |
+| [0031](./0031-housekeeping.md) | Orphan sweep and image pruning | Accepted |

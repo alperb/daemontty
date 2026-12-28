@@ -37,6 +37,10 @@ func (f *fakeRT) Pull(context.Context, string, *runtime.RegistryAuth, io.Writer)
 	return f.pullErr
 }
 
+func (f *fakeRT) ListManaged(context.Context) ([]runtime.Container, error) { return nil, nil }
+
+func (f *fakeRT) RemoveImage(context.Context, string) error { return nil }
+
 func (f *fakeRT) ImageID(_ context.Context, image string) (string, error) {
 	return "sha256:" + image, nil
 }
