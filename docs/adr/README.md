@@ -50,3 +50,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0033](./0033-audit-log.md) | Append-only audit log | Accepted |
 | [0034](./0034-log-streaming.md) | Live logs over Server-Sent Events | Accepted |
 | [0035](./0035-web-shell.md) | Web shell over WebSocket | Accepted |
+| [0036](./0036-releases.md) | Releases: checksummed builds, dty image | Accepted |
