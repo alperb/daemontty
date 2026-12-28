@@ -1,6 +1,6 @@
 # 0007. Git workflow: feature/ branches, owner-only merges, no AI co-author trailers
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by 0030)
 - **Date:** 2026-12-27
 
 ## Context

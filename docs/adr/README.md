@@ -22,7 +22,7 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0004](./0004-secrets-at-rest.md) | Secrets at rest | Accepted |
 | [0005](./0005-config-flags-and-env.md) | Config via flags and env | Accepted (amended by 0016, 0023) |
 | [0006](./0006-input-validation.md) | Input validation, never a shell | Accepted |
-| [0007](./0007-git-workflow.md) | Git workflow and rulesets | Accepted |
+| [0007](./0007-git-workflow.md) | Git workflow and rulesets | Accepted (amended by 0030) |
 | [0008](./0008-pr-size-limit.md) | PR size limit, stacked PRs | Accepted |
 | [0009](./0009-dty-short-name.md) | "dty" short name in identifiers | Accepted (amended by 0029) |
 | [0010](./0010-caddy-routing.md) | Caddy routing, loopback ports | Accepted |
@@ -45,3 +45,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0027](./0027-sqlc.md) | sqlc on SQLite, portable to Postgres | Accepted |
 | [0028](./0028-rollback.md) | Rollback: exact image and env | Accepted |
 | [0029](./0029-lowercase-name.md) | Product name is lowercase daemontty | Accepted |
+| [0030](./0030-review-rules.md) | No required approval; mandatory-review rule ready | Accepted |
