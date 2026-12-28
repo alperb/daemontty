@@ -39,3 +39,4 @@ Every decision that is expensive to reverse gets a short record here: the contex
 | [0021](./0021-deploy-api-contract.md) | Deploy API contract | Proposed |
 | [0022](./0022-admin-auth.md) | Admin auth and token scoping | Accepted |
 | [0023](./0023-urfave-cli.md) | urfave/cli for commands and flags | Accepted |
+| [0024](./0024-api-file-per-resource.md) | One file per API resource | Accepted |

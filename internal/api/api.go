@@ -8,13 +8,12 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/recover"
-	"github.com/gofiber/fiber/v3/middleware/static"
-
 	"github.com/alperb/daemontty/internal/deploy"
 	"github.com/alperb/daemontty/internal/store"
 	"github.com/alperb/daemontty/web"
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/gofiber/fiber/v3/middleware/static"
 )
 
 const (
@@ -111,3 +110,5 @@ func decodeJSON(c fiber.Ctx, v any) error {
 }
 
 func badRequest(err error) error { return fiber.NewError(fiber.StatusBadRequest, err.Error()) }
+
+func appOf(c fiber.Ctx) store.App { return fiber.Locals[store.App](c, KEY_LOCAL_APP) }
