@@ -98,6 +98,12 @@ func (f *fakeRT) ListManaged(ctx context.Context) ([]runtime.Container, error) {
 	return out, nil
 }
 
+func (f *fakeRT) Logs(ctx context.Context, id string, tail int, follow bool) (<-chan runtime.LogLine, error) {
+	ch := make(chan runtime.LogLine)
+	close(ch)
+	return ch, nil
+}
+
 func (f *fakeRT) RemoveImage(ctx context.Context, id string) error {
 	f.mu.Lock()
 	for _, c := range f.containers {

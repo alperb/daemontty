@@ -69,10 +69,12 @@ func (s *Server) App() *fiber.App {
 	app.Get("/api/apps/:name/deploys", admin, s.loadApp, s.listDeploys)
 	app.Post("/api/apps/:name/restart", admin, s.loadApp, s.restart)
 	app.Get("/api/audit", admin, s.listAudit)
+	app.Get("/api/apps/:name/logs", admin, s.loadApp, s.streamAppLogs)
 
 	app.Post("/api/apps/:name/deploy", s.tokenOrAdmin, s.deploy)
 	app.Post("/api/apps/:name/rollback", s.tokenOrAdmin, s.rollback)
 	app.Get("/api/apps/:name/deploys/:id", s.tokenOrAdmin, s.getDeploy)
+	app.Get("/api/apps/:name/deploys/:id/log", s.tokenOrAdmin, s.streamDeployLog)
 
 	app.Use("/api", func(c fiber.Ctx) error { return fiber.ErrNotFound })
 	app.Use("/", static.New("", static.Config{FS: web.FS}))

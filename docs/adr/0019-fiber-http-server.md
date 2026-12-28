@@ -1,6 +1,6 @@
 # 0019. Fiber v3 for the HTTP server
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by 0034)
 - **Date:** 2026-12-28
 
 ## Context
