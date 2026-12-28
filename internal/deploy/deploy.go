@@ -26,6 +26,7 @@ const (
 	LENGTH_CONTAINER_ID_SHORT = 12
 	PREFIX_IMAGE_ID           = "sha256:"
 	DURATION_RECORD_RESULT    = 10 * time.Second
+	DURATION_PRUNE            = 5 * time.Minute
 	// Several passes in a row, so an app that answers once and then crashes
 	// never receives traffic.
 	COUNT_HEALTHY_PROBES = 3
@@ -51,9 +52,16 @@ type Deployer struct {
 	HealthTimeout  time.Duration
 	HealthInterval time.Duration
 
+	// Per app, the images of this many recent successful deploys survive
+	// pruning so rollback needs no registry; 0 disables pruning.
+	CountImagesKept int
+
 	locksMu sync.Mutex
 	locks   map[int64]chan struct{}
 	syncMu  sync.Mutex
+	// Deploys hold it shared from pull to container start; pruning holds it
+	// exclusively, so an image is never removed between those two steps.
+	imageMu sync.RWMutex
 	wg      sync.WaitGroup
 }
 
@@ -254,29 +262,9 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 		log.printf("deploy #%d of %s: %s", dep.ID, app.Name, dep.Image)
 	}
 
-	imageID, err := d.resolveImage(ctx, app, dep, log)
+	newID, err = d.startContainer(ctx, app, dep, log)
 	if err != nil {
 		return fail(err)
-	}
-
-	env, err := d.resolveEnv(ctx, app, dep, log)
-	if err != nil {
-		return fail(err)
-	}
-	log.printf("starting container (port %d, %d env vars)", app.Port, len(env))
-	newID, err = d.RT.Run(ctx, runtime.RunSpec{
-		Name:  containerName(app.Name, dep.ID),
-		Image: imageID,
-		Env:   envList(env),
-		Port:  app.Port,
-		Labels: map[string]string{
-			runtime.LabelManaged: "true",
-			runtime.LabelApp:     app.Name,
-			runtime.LabelDeploy:  strconv.FormatInt(dep.ID, 10),
-		},
-	})
-	if err != nil {
-		return fail(fmt.Errorf("start container: %w", err))
 	}
 	if err := d.Store.SetDeployContainer(ctx, dep.ID, newID); err != nil {
 		return fail(err)
@@ -310,7 +298,38 @@ func (d *Deployer) run(ctx context.Context, appID int64, dep store.Deploy) store
 		}
 	}
 	log.printf("deploy #%d succeeded: https://%s", dep.ID, app.Domain)
-	return d.finish(dep, store.StatusSucceeded, "", log)
+	final := d.finish(dep, store.StatusSucceeded, "", log)
+	d.pruneInBackground()
+	return final
+}
+
+func (d *Deployer) startContainer(ctx context.Context, app store.App, dep store.Deploy, log *logBuf) (string, error) {
+	d.imageMu.RLock()
+	defer d.imageMu.RUnlock()
+	imageID, err := d.resolveImage(ctx, app, dep, log)
+	if err != nil {
+		return "", err
+	}
+	env, err := d.resolveEnv(ctx, app, dep, log)
+	if err != nil {
+		return "", err
+	}
+	log.printf("starting container (port %d, %d env vars)", app.Port, len(env))
+	id, err := d.RT.Run(ctx, runtime.RunSpec{
+		Name:  containerName(app.Name, dep.ID),
+		Image: imageID,
+		Env:   envList(env),
+		Port:  app.Port,
+		Labels: map[string]string{
+			runtime.LabelManaged: "true",
+			runtime.LabelApp:     app.Name,
+			runtime.LabelDeploy:  strconv.FormatInt(dep.ID, 10),
+		},
+	})
+	if err != nil {
+		return "", fmt.Errorf("start container: %w", err)
+	}
+	return id, nil
 }
 
 // Containers are started by image ID, never by tag, so the deploy record says

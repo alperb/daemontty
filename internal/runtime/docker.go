@@ -31,7 +31,10 @@ const (
 var (
 	ErrNotFound      = errors.New("container not found")
 	ErrImageNotFound = errors.New("image not found on this host")
+	ErrImageInUse    = errors.New("image is used by a container")
 )
+
+const STATE_RUNNING = "running"
 
 type Docker struct {
 	cli *client.Client
@@ -169,6 +172,32 @@ func (d *Docker) Remove(ctx context.Context, id string) error {
 	_, err = d.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true})
 	if cerrdefs.IsNotFound(err) {
 		return nil
+	}
+	return err
+}
+
+func (d *Docker) ListManaged(ctx context.Context) ([]Container, error) {
+	res, err := d.cli.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", LabelManaged+"=true"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Container, 0, len(res.Items))
+	for _, c := range res.Items {
+		out = append(out, Container{ID: c.ID, Image: c.ImageID, Running: string(c.State) == STATE_RUNNING, Labels: c.Labels})
+	}
+	return out, nil
+}
+
+func (d *Docker) RemoveImage(ctx context.Context, id string) error {
+	_, err := d.cli.ImageRemove(ctx, id, client.ImageRemoveOptions{PruneChildren: true})
+	switch {
+	case cerrdefs.IsNotFound(err):
+		return nil
+	case cerrdefs.IsConflict(err):
+		return ErrImageInUse
 	}
 	return err
 }

@@ -86,6 +86,31 @@ func (f *fakeRT) ImageID(ctx context.Context, image string) (string, error) {
 	return "", runtime.ErrImageNotFound
 }
 
+func (f *fakeRT) ListManaged(ctx context.Context) ([]runtime.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []runtime.Container
+	for _, c := range f.containers {
+		if c.Labels[runtime.LabelManaged] == "true" {
+			out = append(out, *c)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRT) RemoveImage(ctx context.Context, id string) error {
+	f.mu.Lock()
+	for _, c := range f.containers {
+		if c.Image == id {
+			f.mu.Unlock()
+			return runtime.ErrImageInUse
+		}
+	}
+	f.mu.Unlock()
+	f.dropImage(id)
+	return nil
+}
+
 func (f *fakeRT) dropImage(id string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

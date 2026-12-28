@@ -29,6 +29,7 @@ const (
 	FLAG_DURATION_DEPLOY_TIMEOUT  = "duration-deploy-timeout"
 	FLAG_DURATION_HEALTH_TIMEOUT  = "duration-health-timeout"
 	FLAG_DURATION_HEALTH_INTERVAL = "duration-health-interval"
+	FLAG_COUNT_IMAGES_KEPT        = "count-images-kept"
 
 	DEFAULT_PATH_DATA_DIR            = "/var/lib/daemontty"
 	DEFAULT_HOST_LISTEN              = "127.0.0.1:8080"
@@ -39,6 +40,8 @@ const (
 	MINIMUM_DURATION_DEPLOY          = 10 * time.Second
 	DEFAULT_DURATION_HEALTH_TIMEOUT  = time.Minute
 	DEFAULT_DURATION_HEALTH_INTERVAL = time.Second
+	DEFAULT_COUNT_IMAGES_KEPT        = 5
+	MINIMUM_COUNT_IMAGES_KEPT        = 1
 )
 
 type Config struct {
@@ -54,6 +57,7 @@ type Config struct {
 	// Must fit inside DurationDeployTimeout together with the image pull.
 	DurationHealthTimeout  time.Duration
 	DurationHealthInterval time.Duration
+	CountImagesKept        int
 }
 
 func (c Config) PathDatabase() string { return filepath.Join(c.PathDataDir, NAME_FILE_DATABASE) }
@@ -93,6 +97,11 @@ func ServeFlags() []cli.Flag {
 		durationFlag(FLAG_DURATION_DEPLOY_TIMEOUT, DEFAULT_DURATION_DEPLOY, "maximum duration of one deploy, e.g. 10m"),
 		durationFlag(FLAG_DURATION_HEALTH_TIMEOUT, DEFAULT_DURATION_HEALTH_TIMEOUT, "how long a new container may take to become healthy before the deploy fails"),
 		durationFlag(FLAG_DURATION_HEALTH_INTERVAL, DEFAULT_DURATION_HEALTH_INTERVAL, "pause between health probes"),
+		&cli.IntFlag{
+			Name: FLAG_COUNT_IMAGES_KEPT, Value: DEFAULT_COUNT_IMAGES_KEPT,
+			Usage:   "per app, keep the images of this many recent successful deploys so rollback needs no registry",
+			Sources: cli.EnvVars(envName(FLAG_COUNT_IMAGES_KEPT)),
+		},
 	}
 }
 
@@ -112,6 +121,7 @@ func FromCommand(cmd *cli.Command) *Config {
 		DurationDeployTimeout:  cmd.Duration(FLAG_DURATION_DEPLOY_TIMEOUT),
 		DurationHealthTimeout:  cmd.Duration(FLAG_DURATION_HEALTH_TIMEOUT),
 		DurationHealthInterval: cmd.Duration(FLAG_DURATION_HEALTH_INTERVAL),
+		CountImagesKept:        int(cmd.Int(FLAG_COUNT_IMAGES_KEPT)),
 	}
 }
 
@@ -136,6 +146,9 @@ func (c Config) ValidateServe() error {
 	}
 	if c.DurationHealthTimeout >= c.DurationDeployTimeout {
 		return fmt.Errorf("health timeout (%s) must be shorter than the deploy timeout (%s)", c.DurationHealthTimeout, c.DurationDeployTimeout)
+	}
+	if c.CountImagesKept < MINIMUM_COUNT_IMAGES_KEPT {
+		return fmt.Errorf("images kept per app must be at least %d", MINIMUM_COUNT_IMAGES_KEPT)
 	}
 	return nil
 }

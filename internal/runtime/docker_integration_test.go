@@ -82,8 +82,31 @@ func TestDockerLifecycle(t *testing.T) {
 	if err := d.Restart(ctx, id); err != nil {
 		t.Fatal(err)
 	}
+	managed, err := d.ListManaged(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range managed {
+		found = found || (m.ID == id && m.Image == imageID && m.Labels[LabelApp] == "itest")
+	}
+	if !found {
+		t.Fatalf("ListManaged missed the test container: %+v", managed)
+	}
+	if err := d.RemoveImage(ctx, imageID); err != ErrImageInUse {
+		t.Fatalf("removing an image in use: %v", err)
+	}
 	if err := d.Remove(ctx, id); err != nil {
 		t.Fatal(err)
+	}
+	if err := d.RemoveImage(ctx, imageID); err != nil {
+		t.Fatalf("remove unused image: %v", err)
+	}
+	if _, err := d.ImageID(ctx, imageID); err != ErrImageNotFound {
+		t.Fatalf("image still present: %v", err)
+	}
+	if err := d.RemoveImage(ctx, imageID); err != nil {
+		t.Fatalf("removing a missing image should be a no-op: %v", err)
 	}
 	if _, err := d.Inspect(ctx, id); err != ErrNotFound {
 		t.Fatalf("after remove: %v", err)

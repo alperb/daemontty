@@ -1,0 +1,22 @@
+{"v":3,"createdOnFiles":{"v":1,"at":"2026-12-28T10:00:00Z"},"title":"daemontty dashboard","launch":{"view":"canvas"},"pages":[],
+"boards":{
+"Main.dc.html":{"x":0,"y":0,"w":1440,"h":1240,"title":"Overview · light","expand":"fill"},
+"OverviewDark.dc.html":{"x":1520,"y":0,"w":1440,"h":1240,"title":"Overview · dark","expand":"fill"},
+"OverviewMobile.dc.html":{"x":3040,"y":0,"w":390,"h":1900,"title":"Overview · mobile"},
+"AppDetail.dc.html":{"x":0,"y":2400,"w":1440,"h":1400,"title":"App detail · web","expand":"fill"},
+"DeployDetail.dc.html":{"x":1520,"y":2400,"w":1440,"h":1400,"title":"Deploy detail · #128","expand":"fill"},
+"AppSettings.dc.html":{"x":0,"y":4220,"w":1440,"h":2700,"title":"App settings","expand":"fill"},
+"SystemSettings.dc.html":{"x":1520,"y":4220,"w":1440,"h":2700,"title":"System settings","expand":"fill"},
+"AuditLog.dc.html":{"x":0,"y":7340,"w":1440,"h":1240,"title":"Audit log","expand":"fill"},
+"Logs.dc.html":{"x":1520,"y":7340,"w":1440,"h":1100,"title":"Logs","expand":"fill"},
+"WebShell.dc.html":{"x":3040,"y":7340,"w":1440,"h":1000,"title":"Web shell","expand":"fill"},
+"Login.dc.html":{"x":4560,"y":7340,"w":1440,"h":900,"title":"Login","expand":"fill"}
+},
+"order":["Main.dc.html","OverviewDark.dc.html","OverviewMobile.dc.html","AppDetail.dc.html","DeployDetail.dc.html","AppSettings.dc.html","SystemSettings.dc.html","AuditLog.dc.html","Logs.dc.html","WebShell.dc.html","Login.dc.html"],
+"notes":{
+"t1":{"x":0,"y":-300,"text":"Overview: light, dark, mobile","kind":"title1","maxW":3430},
+"t2":{"x":0,"y":2100,"text":"Apps and deploys","kind":"title1","maxW":2960},
+"t3":{"x":0,"y":3920,"text":"Settings","kind":"title1","maxW":2960},
+"t4":{"x":0,"y":7040,"text":"Audit, logs, shell, sign-in","kind":"title1","maxW":6000}
+},
+"designSystems":[]}
