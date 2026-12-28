@@ -1,13 +1,13 @@
 # 0021. Deploy API contract: synchronous by default, the status code tells CI the outcome
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-28
 
 ## Context
 
 The deploy endpoint is what every pipeline calls. Its shape is the hardest thing in the project to change later. CI needs one thing above all: **a non-zero exit when the new version did not go live**. `curl -f` gives that for free if the HTTP status carries the outcome.
 
-## Decision (proposed)
+## Decision
 
 `POST /api/apps/{name}/deploy` with `Authorization: Bearer dty_…` and the body `{"image": "...", "env": {"KEY": "VALUE"}}`. The `env` field is optional. It holds per-deploy overrides that are not saved to the app's env.
 
@@ -35,4 +35,4 @@ Further rules:
 ## Consequences
 
 - Long-running HTTP requests. Caddy's `reverse_proxy` has no response timeout by default, and `dtyd`'s write timeout is set above the deploy timeout ([0019](./0019-fiber-http-server.md)).
-- **Open for the maintainer:** confirm the status codes (especially 422 for failed deploys) and that `wait` defaults to true. Once a public CI template depends on this, it is frozen.
+- The maintainer confirmed the status codes and `wait` defaulting to true. Treat this contract as frozen: changes need a new ADR and a versioned path. Rollback (Milestone 2) returns the same status codes.
